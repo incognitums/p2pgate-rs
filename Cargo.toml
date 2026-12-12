@@ -1,0 +1,38 @@
+[package]
+name = "p2pgate-rs"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance Rust port of p2pgate (Mux, Flow Control, HKDF/SCRAM Crypto, Ed25519 Keygen, Auth, Web UI/PWA, Share, QR, Zstd/Gzip) wire-compatible with p2pgate v1.16.0"
+
+[lib]
+name = "p2pgate_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "p2pgate-rs"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10"
+base64 = "0.22"
+bytes = "1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+flate2 = "1"
+hex = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+qrcode = { version = "0.14", default-features = false }
+rand = "0.8"
+scrypt = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["full"] }
+zstd = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
