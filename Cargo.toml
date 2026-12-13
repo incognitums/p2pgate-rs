@@ -21,6 +21,7 @@ flate2 = "1"
 hex = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
+iroh = "1"
 qrcode = { version = "0.14", default-features = false }
 rand = "0.8"
 scrypt = { version = "0.11", default-features = false }

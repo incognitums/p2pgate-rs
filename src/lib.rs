@@ -16,6 +16,7 @@ pub mod doctor;
 pub mod file_server;
 pub mod hosts;
 pub mod i18n;
+pub mod iroh_transport;
 pub mod keygen;
 pub mod master;
 pub mod mux;

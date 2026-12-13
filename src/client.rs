@@ -84,35 +84,14 @@ impl Drop for LoopbackClientHandle {
     }
 }
 
-/// Starts a local TCP port-forwarder (and optional SOCKS5 proxy) backed by a shared
-/// `MuxCarrier` connected to a loopback bridge server (`127.0.0.1:bridge_port`).
-pub async fn start_loopback_client_tunnel(
+/// Starts a local TCP port-forwarder (and optional SOCKS5 proxy) backed by an already-established
+/// `MuxCarrier` (for loopback bridge or native QUIC transport).
+pub async fn start_client_tunnel_with_carrier(
     local_port: u16,
     socks_port: Option<u16>,
-    bridge_port: u16,
-    cfg: GateClientConfig,
+    target_name: Option<String>,
+    carrier: MuxCarrier,
 ) -> Result<LoopbackClientHandle, String> {
-    let mut bridge_sock = TcpStream::connect(("127.0.0.1", bridge_port))
-        .await
-        .map_err(|e| format!("connect bridge: {}", e))?;
-    let _ = bridge_sock.set_nodelay(true);
-
-    if std::env::var("P2PGATE_RAW_DHT_PROXY").as_deref() != Ok("1") {
-        let pub_line = format!("{}\n", cfg.key_pair.public_key_hex());
-        bridge_sock
-            .write_all(pub_line.as_bytes())
-            .await
-            .map_err(|e| format!("write bridge header: {}", e))?;
-    }
-
-    let tunnel = establish_authenticated_tunnel(bridge_sock, &cfg)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let EstablishedTunnel::Mux(carrier) = tunnel else {
-        return Err("loopback client tunnel requires mux carrier".into());
-    };
-
     let carrier_shared = Arc::new(Mutex::new(carrier));
     let tcp_listener = TcpListener::bind(("127.0.0.1", local_port))
         .await
@@ -133,7 +112,6 @@ pub async fn start_loopback_client_tunnel(
         .map(|a| a.port());
 
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
-    let target_name = cfg.target.clone();
 
     tokio::spawn(async move {
         loop {
@@ -178,4 +156,36 @@ pub async fn start_loopback_client_tunnel(
         socks_port: bound_socks_port,
         shutdown_tx: Some(shutdown_tx),
     })
+}
+
+/// Starts a local TCP port-forwarder (and optional SOCKS5 proxy) backed by a shared
+/// `MuxCarrier` connected to a loopback bridge server (`127.0.0.1:bridge_port`).
+pub async fn start_loopback_client_tunnel(
+    local_port: u16,
+    socks_port: Option<u16>,
+    bridge_port: u16,
+    cfg: GateClientConfig,
+) -> Result<LoopbackClientHandle, String> {
+    let mut bridge_sock = TcpStream::connect(("127.0.0.1", bridge_port))
+        .await
+        .map_err(|e| format!("connect bridge: {}", e))?;
+    let _ = bridge_sock.set_nodelay(true);
+
+    if std::env::var("P2PGATE_RAW_DHT_PROXY").as_deref() != Ok("1") {
+        let pub_line = format!("{}\n", cfg.key_pair.public_key_hex());
+        bridge_sock
+            .write_all(pub_line.as_bytes())
+            .await
+            .map_err(|e| format!("write bridge header: {}", e))?;
+    }
+
+    let tunnel = establish_authenticated_tunnel(bridge_sock, &cfg)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let EstablishedTunnel::Mux(carrier) = tunnel else {
+        return Err("loopback client tunnel requires mux carrier".into());
+    };
+
+    start_client_tunnel_with_carrier(local_port, socks_port, cfg.target.clone(), carrier).await
 }

@@ -1,7 +1,9 @@
 use bytes::Bytes;
 use p2pgate_rs::audit_log::default_audit_log_path;
 use p2pgate_rs::audit_view::{read_audit_events, AuditQueryOptions};
-use p2pgate_rs::client::{start_loopback_client_tunnel, GateClientConfig};
+use p2pgate_rs::client::{
+    start_client_tunnel_with_carrier, start_loopback_client_tunnel, GateClientConfig,
+};
 use p2pgate_rs::compress;
 use p2pgate_rs::config_loader::{
     default_config_path, load_and_validate_config, redact_config_json, save_config,
@@ -15,6 +17,9 @@ use p2pgate_rs::crypto;
 use p2pgate_rs::dht_bridge::{build_server_runtime_from_config, HyperDhtSidecar};
 use p2pgate_rs::doctor::run_doctor;
 use p2pgate_rs::hosts::{default_hosts_path, delete_host, read_hosts_file};
+use p2pgate_rs::iroh_transport::{
+    current_and_prev_slot_endpoint_ids, endpoint_addr_from_hex, IrohQuicTransport,
+};
 use p2pgate_rs::keygen::{
     default_client_key_path, expand_home, generate_client_key, load_client_key,
 };
@@ -327,7 +332,12 @@ async fn main() {
             let bridge_port: u16 = flag_value(&args, "--bridge-port")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0);
-            let no_dht = has_flag(&args, "--no-dht");
+            let transport_mode = flag_value(&args, "--transport")
+                .or_else(|| std::env::var("P2PGATE_TRANSPORT").ok())
+                .unwrap_or_else(|| "hyperdht".to_string())
+                .to_ascii_lowercase();
+            let use_iroh = transport_mode == "iroh" || transport_mode == "quic";
+            let no_dht = has_flag(&args, "--no-dht") || use_iroh;
 
             let cfg = match load_and_validate_config(&cfg_path) {
                 Ok(c) => c,
@@ -385,18 +395,47 @@ async fn main() {
                 }
             };
 
+            let iroh_ep = if use_iroh {
+                match IrohQuicTransport::bind_server(&cfg.master_secret).await {
+                    Ok(ep) => {
+                        let ep_arc = Arc::new(ep);
+                        let _ = ep_arc
+                            .clone()
+                            .spawn_runtime_accept_loop(runtime.clone(), runtime.cfg.auth_timeout_ms);
+                        Some(ep_arc)
+                    }
+                    Err(e) => {
+                        eprintln!("IROH QUIC ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                None
+            };
+
+            let iroh_id = if let Some(ref ep) = iroh_ep {
+                Some(ep.endpoint_id_hex())
+            } else {
+                None
+            };
+
             let pin = runtime.current_pin().await;
             let info = serde_json::json!({
                 "ok": true,
                 "mode": "server",
+                "transport": if use_iroh { "iroh" } else { "hyperdht" },
                 "bridgePort": bridge_srv.port,
                 "controlPort": ctrl_srv.as_ref().map(|c| c.port),
                 "sessionPin": pin,
+                "irohEndpointId": iroh_id,
                 "publicKeys": sidecar.as_ref().map(|s| s.public_keys.clone()).unwrap_or_default(),
             });
             println!("{}", serde_json::to_string(&info).unwrap());
 
             let _ = tokio::signal::ctrl_c().await;
+            if let Some(ep) = iroh_ep {
+                ep.close().await;
+            }
             if let Some(sc) = sidecar {
                 sc.shutdown().await;
             }
@@ -425,6 +464,13 @@ async fn main() {
             let target = flag_value(&args, "--target").or_else(|| cfg.default_target.clone());
             let explicit_bridge_port: Option<u16> =
                 flag_value(&args, "--bridge-port").and_then(|v| v.parse().ok());
+            let transport_mode = flag_value(&args, "--transport")
+                .or_else(|| std::env::var("P2PGATE_TRANSPORT").ok())
+                .unwrap_or_else(|| "hyperdht".to_string())
+                .to_ascii_lowercase();
+            let use_iroh = transport_mode == "iroh" || transport_mode == "quic";
+            let remote_endpoint = flag_value(&args, "--remote")
+                .or_else(|| flag_value(&args, "--endpoint-id"));
             let no_dht = has_flag(&args, "--no-dht");
             let pin_stdin = has_flag(&args, "--pin-stdin");
 
@@ -466,58 +512,120 @@ async fn main() {
                 }
             };
 
-            let (sidecar, target_bridge_port) = if no_dht {
-                let Some(bp) = explicit_bridge_port else {
-                    eprintln!("--no-dht requires --bridge-port <port>");
-                    std::process::exit(1);
-                };
-                (None, bp)
-            } else {
-                std::env::set_var("P2PGATE_RAW_DHT_PROXY", "1");
-                match HyperDhtSidecar::start_client(&kp.seed_hex(), &cfg.master_secret).await {
-                    Ok(sc) => {
-                        let bp = sc.proxy_port.unwrap();
-                        (Some(sc), bp)
-                    }
-                    Err(e) => {
-                        eprintln!("HYPERDHT SIDECAR ERROR: {}", e);
-                        std::process::exit(1);
-                    }
-                }
-            };
-
-            let mut cli_cfg = GateClientConfig::new(kp);
+            let mut cli_cfg = GateClientConfig::new(kp.clone());
             cli_cfg.credential = credential;
             cli_cfg.target = target.clone();
 
-            let mut handle = match start_loopback_client_tunnel(
-                local_port,
-                socks_port,
-                target_bridge_port,
-                cli_cfg,
-            )
-            .await
-            {
-                Ok(h) => h,
-                Err(e) => {
-                    eprintln!("TUNNEL ERROR: {}", e);
-                    std::process::exit(1);
+            if use_iroh {
+                let ep = match IrohQuicTransport::bind_client(&kp.seed_hex()).await {
+                    Ok(e) => e,
+                    Err(e) => {
+                        eprintln!("IROH QUIC CLIENT ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                };
+                let remote_hex = match remote_endpoint {
+                    Some(id) => id,
+                    None => match current_and_prev_slot_endpoint_ids(&cfg.master_secret) {
+                        Ok((cur, _prev)) => cur,
+                        Err(e) => {
+                            eprintln!("IROH SLOT ID ERROR: {}", e);
+                            std::process::exit(1);
+                        }
+                    },
+                };
+                let remote_addr = match endpoint_addr_from_hex(&remote_hex) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        eprintln!("IROH ENDPOINT ADDR ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                };
+                let carrier = match ep.connect_authenticated_mux_carrier(remote_addr, &cli_cfg).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("IROH QUIC CONNECT ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                };
+                let mut handle = match start_client_tunnel_with_carrier(
+                    local_port,
+                    socks_port,
+                    target.clone(),
+                    carrier,
+                )
+                .await
+                {
+                    Ok(h) => h,
+                    Err(e) => {
+                        eprintln!("TUNNEL ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                };
+                let info = serde_json::json!({
+                    "ok": true,
+                    "mode": "client",
+                    "transport": "iroh",
+                    "localPort": handle.local_port,
+                    "socksPort": handle.socks_port,
+                    "target": target,
+                });
+                println!("{}", serde_json::to_string(&info).unwrap());
+
+                let _ = tokio::signal::ctrl_c().await;
+                handle.shutdown();
+                ep.close().await;
+            } else {
+                let (sidecar, target_bridge_port) = if no_dht {
+                    let Some(bp) = explicit_bridge_port else {
+                        eprintln!("--no-dht requires --bridge-port <port>");
+                        std::process::exit(1);
+                    };
+                    (None, bp)
+                } else {
+                    std::env::set_var("P2PGATE_RAW_DHT_PROXY", "1");
+                    match HyperDhtSidecar::start_client(&kp.seed_hex(), &cfg.master_secret).await {
+                        Ok(sc) => {
+                            let bp = sc.proxy_port.unwrap();
+                            (Some(sc), bp)
+                        }
+                        Err(e) => {
+                            eprintln!("HYPERDHT SIDECAR ERROR: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                };
+
+                let mut handle = match start_loopback_client_tunnel(
+                    local_port,
+                    socks_port,
+                    target_bridge_port,
+                    cli_cfg,
+                )
+                .await
+                {
+                    Ok(h) => h,
+                    Err(e) => {
+                        eprintln!("TUNNEL ERROR: {}", e);
+                        std::process::exit(1);
+                    }
+                };
+
+                let info = serde_json::json!({
+                    "ok": true,
+                    "mode": "client",
+                    "transport": "hyperdht",
+                    "localPort": handle.local_port,
+                    "socksPort": handle.socks_port,
+                    "target": target,
+                });
+                println!("{}", serde_json::to_string(&info).unwrap());
+
+                let _ = tokio::signal::ctrl_c().await;
+                handle.shutdown();
+                if let Some(sc) = sidecar {
+                    sc.shutdown().await;
                 }
-            };
-
-            let info = serde_json::json!({
-                "ok": true,
-                "mode": "client",
-                "localPort": handle.local_port,
-                "socksPort": handle.socks_port,
-                "target": target,
-            });
-            println!("{}", serde_json::to_string(&info).unwrap());
-
-            let _ = tokio::signal::ctrl_c().await;
-            handle.shutdown();
-            if let Some(sc) = sidecar {
-                sc.shutdown().await;
             }
         }
         "setup" => {

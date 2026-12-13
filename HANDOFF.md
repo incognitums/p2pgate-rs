@@ -80,6 +80,7 @@
 | `audit-view.js` | `src/audit_view.rs` | P4 | ✅ Done | Trailing JSONL audit reader + `failures_only` filter |
 | `config-loader.js` + `config-tools.js` | `src/config_loader.rs` | P5 | ✅ Done | Load/validate `config.json`, atomic save, secret redaction & summary |
 | `i18n.js` | `src/i18n.rs` | P5 | ✅ Done | Bilingual EN / TH detection & translation helper |
+| `iroh` QUIC P2P | `src/iroh_transport.rs` | P7 | ✅ Done | Native Rust QUIC (`p2pgate/quic/1`), `QuicBiStream`, SCRAM auth + `MuxCarrier`, CLI `--transport iroh` |
 | `setup-wizard.js` + `quickstart.js` | `src/quickstart.rs` | P5 | ✅ Done | One-shot server/client password config generator + `quickstart.txt` |
 | `doctor.js` | `src/doctor.rs` | P5 | ✅ Done | Environment, key, port, and AuthGuard diagnostics (`--json` supported) |
 | `cli.js` | `src/main.rs` | P5/P6 | ✅ Done | Native CLI (`--version`, `server`, `client`, `setup`, `keygen`, `doctor`, `config`, `master`, `hosts`, `audit`, `share-link`, `verify`, `bench`) |
@@ -130,3 +131,8 @@
 - เพิ่มชุดทดสอบ `tests/phase6_full_e2e_test.rs` — ผ่าน **5/5 tests** (`25/25` รวมทั้งโปรเจกต์)
 - ทดสอบ P2P ข้ามเครือข่ายจริงผ่าน HyperDHT ระหว่าง **Google Colab Linux x86_64 (Server) ↔ Windows (Client)** สำเร็จ (round-trip echo ผ่าน NAT สำเร็จ) และปิด Colab session เรียบร้อย
 - ทดสอบเชื่อมกับ `p2pbeam` (`P2PGATE_BIN=p2pgate-rs.exe`) บนโฟลเดอร์ `stateDir` และพอร์ตแยก (`19894` / `19895`) ดึงไฟล์ `/dav/hello-rust.txt` ได้ `HTTP 200` สำเร็จ
+
+### 2026-12-13 — Session 6 (Native Rust QUIC P2P Transport with `iroh` on `feat/iroh-quic-transport`)
+- เพิ่ม dependency `iroh = "1"` ใน `Cargo.toml` และสร้าง `src/iroh_transport.rs` (ALPN `p2pgate/quic/1`, rolling slot `SecretKey` / `EndpointId`, `QuicBiStream` implements `AsyncRead`/`AsyncWrite`, `accept_authenticated_mux_session`, `connect_authenticated_mux_carrier`, `spawn_runtime_accept_loop`)
+- เพิ่ม `start_client_tunnel_with_carrier` ใน `src/client.rs` และเชื่อม `--transport iroh` / `P2PGATE_TRANSPORT=iroh` ในคำสั่ง CLI `server` และ `client` ของ `src/main.rs` (ลบ unused import ออกเรียบร้อย)
+- เพิ่ม integration test `tests/iroh_quic_test.rs` และยืนยัน `cargo test --test iroh_quic_test` (**1/1 passed**) รวมถึง `cargo test --test phase6_full_e2e_test` (**5/5 passed**)
