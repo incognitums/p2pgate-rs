@@ -2,6 +2,11 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.5] - 2026-12-14
+
+### Fixed
+- **CLI Version & Help Output (`src/main.rs`):** Derived `VERSION` automatically from `CARGO_PKG_VERSION` (`1.16.0-rs.<version>`) and documented `--transport hyperdht|iroh`, `--remote`, and `--remote-addr` flags in `--help`.
+
 ## [0.1.4] - 2026-12-14
 
 ### Changed

@@ -1,6 +1,6 @@
 [package]
 name = "p2pgate-rs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "High-performance Rust port of p2pgate (Mux, Flow Control, HKDF/SCRAM Crypto, Ed25519 Keygen, Auth, Web UI/PWA, Share, QR, Zstd/Gzip, and Iroh QUIC transport) wire-compatible with p2pgate v1.16.0"
 license = "Apache-2.0"
