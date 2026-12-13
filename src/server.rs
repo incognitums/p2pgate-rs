@@ -11,7 +11,7 @@ use crate::crypto::{
     SerializedScramVerifier,
 };
 use crate::device_registry::{DeviceRegistry, PolicyDecision, VerificationMode};
-use crate::mux::{MuxCarrier, DEFAULT_MAX_CHANNELS, MUX_VERSION};
+use crate::mux::{MuxCarrier, CHANNEL_WINDOW, DEFAULT_MAX_CHANNELS, MUX_VERSION};
 use crate::relay::{pump_stream_to_mux, serve_socks_mux_channel};
 use bytes::Bytes;
 use serde_json::{Map, Value};
@@ -126,8 +126,22 @@ impl GateServerRuntime {
     }
 
     /// Handles one authenticated transport stream (loopback TCP or HyperDHT bridge stream)
-    /// identified by `remote_public_key_hex`.
-    pub async fn handle_stream<S>(self: &Arc<Self>, mut stream: S, remote_public_key_hex: &str) -> Result<(), AuthError>
+    /// identified by `remote_public_key_hex` using default `CHANNEL_WINDOW`.
+    pub async fn handle_stream<S>(self: &Arc<Self>, stream: S, remote_public_key_hex: &str) -> Result<(), AuthError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.handle_stream_with_window(stream, remote_public_key_hex, CHANNEL_WINDOW)
+            .await
+    }
+
+    /// Handles one authenticated transport stream using a custom `MuxCarrier` `channel_window`.
+    pub async fn handle_stream_with_window<S>(
+        self: &Arc<Self>,
+        mut stream: S,
+        remote_public_key_hex: &str,
+        channel_window: usize,
+    ) -> Result<(), AuthError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -250,7 +264,7 @@ impl GateServerRuntime {
                         .write_all(&ack)
                         .await
                         .map_err(|e| AuthError::new("AUTH_STREAM_CLOSED", e.to_string()))?;
-                    self.run_mux_session(stream, peek.leftover).await;
+                    self.run_mux_session_with_window(stream, peek.leftover, channel_window).await;
                     return Ok(());
                 }
 
@@ -314,7 +328,7 @@ impl GateServerRuntime {
                         let _ = self.audit_log.record("auth.success", "server", &fields);
 
                         if outcome.mux_enabled {
-                            self.run_mux_session(stream, outcome.leftover).await;
+                            self.run_mux_session_with_window(stream, outcome.leftover, channel_window).await;
                             return Ok(());
                         }
 
@@ -346,11 +360,17 @@ impl GateServerRuntime {
         }
     }
 
-    async fn run_mux_session<S>(self: &Arc<Self>, stream: S, leftover: Bytes)
-    where
+    async fn run_mux_session_with_window<S>(
+        self: &Arc<Self>,
+        stream: S,
+        leftover: Bytes,
+        channel_window: usize,
+    ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (_carrier, Some(mut accept_rx)) = MuxCarrier::spawn_with_leftover(stream, true, leftover) else {
+        let (_carrier, Some(mut accept_rx)) =
+            MuxCarrier::spawn_with_window(stream, true, leftover, channel_window)
+        else {
             return;
         };
         while let Some(mut ch) = accept_rx.recv().await {

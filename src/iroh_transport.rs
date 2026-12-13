@@ -9,12 +9,14 @@ use crate::auth::{
     read_control_line, server_challenge_handshake, AuthError, ServerChallengeConfig,
     MAX_CONTROL_BYTES,
 };
-use crate::client::{establish_authenticated_tunnel, EstablishedTunnel, GateClientConfig};
+use crate::client::{
+    establish_authenticated_tunnel_with_window, EstablishedTunnel, GateClientConfig,
+};
 use crate::crypto::{derive_slot_seed, get_slot};
 use crate::keygen::GateKeyPair;
-use crate::mux::{MuxCarrier, MuxChannel};
+use crate::mux::{MuxCarrier, MuxChannel, IROH_CHANNEL_WINDOW};
 use bytes::Bytes;
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, Connection, QuicTransportConfig, VarInt};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use std::io;
 use std::pin::Pin;
@@ -26,6 +28,59 @@ use tokio::sync::mpsc;
 
 /// Application-Layer Protocol Negotiation identifier for `p2pgate` QUIC tunnels.
 pub const P2PGATE_QUIC_ALPN: &[u8] = b"p2pgate/quic/1";
+
+fn tuned_quic_transport_config() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .stream_receive_window(VarInt::from_u32(8 * 1024 * 1024))
+        .receive_window(VarInt::from_u32(16 * 1024 * 1024))
+        .send_window(16 * 1024 * 1024)
+        .build()
+}
+
+fn format_selected_path(conn: &Connection) -> Option<(bool, String)> {
+    let paths = conn.paths();
+    let selected = paths.iter().find(|p| p.is_selected()).or_else(|| paths.iter().next())?;
+    let kind = if selected.is_ip() {
+        "DIRECT"
+    } else if selected.is_relay() {
+        "RELAY"
+    } else {
+        "UNKNOWN"
+    };
+    let rtt_ms = selected.rtt().as_secs_f64() * 1000.0;
+    Some((
+        selected.is_ip(),
+        format!(
+            "route={} remote={} rtt={:.1}ms",
+            kind,
+            selected.remote_addr(),
+            rtt_ms
+        ),
+    ))
+}
+
+fn log_connection_path(role: &'static str, conn: &Connection) {
+    if let Some((was_ip, desc)) = format_selected_path(conn) {
+        eprintln!("[iroh] {} {}", role, desc);
+        if !was_ip {
+            let conn_watch = conn.clone();
+            tokio::spawn(async move {
+                for _ in 0..5 {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if conn_watch.close_reason().is_some() {
+                        break;
+                    }
+                    if let Some((is_ip_now, desc_now)) = format_selected_path(&conn_watch) {
+                        if is_ip_now {
+                            eprintln!("[iroh] {} upgraded {}", role, desc_now);
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
 
 /// Converts a 32-byte slot seed into an `iroh::SecretKey`.
 pub fn iroh_secret_key_from_seed(seed: [u8; 32]) -> SecretKey {
@@ -141,6 +196,7 @@ impl IrohQuicTransport {
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(cur_key)
             .alpns(vec![P2PGATE_QUIC_ALPN.to_vec()])
+            .transport_config(tuned_quic_transport_config())
             .bind()
             .await
             .map_err(|e| format!("bind iroh server endpoint: {}", e))?;
@@ -152,6 +208,7 @@ impl IrohQuicTransport {
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(secret_key)
             .alpns(vec![P2PGATE_QUIC_ALPN.to_vec()])
+            .transport_config(tuned_quic_transport_config())
             .bind()
             .await
             .map_err(|e| format!("bind iroh server endpoint with key: {}", e))?;
@@ -172,6 +229,7 @@ impl IrohQuicTransport {
         arr.copy_from_slice(&seed_bytes);
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(iroh_secret_key_from_seed(arr))
+            .transport_config(tuned_quic_transport_config())
             .bind()
             .await
             .map_err(|e| format!("bind iroh client endpoint: {}", e))?;
@@ -251,6 +309,7 @@ impl IrohQuicTransport {
             .connect(remote_addr, P2PGATE_QUIC_ALPN)
             .await
             .map_err(|e| format!("iroh connect failed: {}", e))?;
+        log_connection_path("client", &conn);
         let (mut send, recv) = conn
             .open_bi()
             .await
@@ -288,7 +347,8 @@ impl IrohQuicTransport {
             ));
         }
 
-        let (carrier, accept_rx_opt) = MuxCarrier::spawn_with_leftover(stream, true, outcome.leftover);
+        let (carrier, accept_rx_opt) =
+            MuxCarrier::spawn_with_window(stream, true, outcome.leftover, IROH_CHANNEL_WINDOW);
         let accept_rx = accept_rx_opt
             .ok_or_else(|| AuthError::new("AUTH_PROTOCOL", "server mux accept channel missing"))?;
 
@@ -309,7 +369,9 @@ impl IrohQuicTransport {
             .await
             .map_err(|e| AuthError::new("AUTH_STREAM_CLOSED", e))?;
 
-        let tunnel = establish_authenticated_tunnel(stream, client_cfg).await?;
+        let tunnel =
+            establish_authenticated_tunnel_with_window(stream, client_cfg, IROH_CHANNEL_WINDOW)
+                .await?;
         match tunnel {
             EstablishedTunnel::Mux(carrier) => Ok(carrier),
             EstablishedTunnel::Raw => Err(AuthError::new(
@@ -339,6 +401,7 @@ impl IrohQuicTransport {
                     let Ok(conn) = incoming.await else {
                         return;
                     };
+                    log_connection_path("server", &conn);
                     let fallback_remote = conn.remote_id().to_string();
                     while let Ok((send, recv)) = conn.accept_bi().await {
                         let rt_inner = rt.clone();
@@ -360,7 +423,9 @@ impl IrohQuicTransport {
                             } else {
                                 pub_line.line.trim().to_ascii_lowercase()
                             };
-                            let _ = rt_inner.handle_stream(stream, &client_pub).await;
+                            let _ = rt_inner
+                                .handle_stream_with_window(stream, &client_pub, IROH_CHANNEL_WINDOW)
+                                .await;
                         });
                     }
                 });

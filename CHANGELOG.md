@@ -2,6 +2,17 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.2] - 2026-12-14
+
+### Performance & Diagnostics
+- **Tuned `MuxCarrier` & `relay.rs` for High-Throughput QUIC (`src/mux.rs`, `src/relay.rs`):**
+  - Added `IROH_CHANNEL_WINDOW` (`2 MiB`) for Rust↔Rust Iroh QUIC sessions while keeping default `CHANNEL_WINDOW` (`256 KiB`) and `MAX_FRAME` (`16 KiB`) wire-compatible with `p2pgate` JS.
+  - Batched `FrameType::Window` credit acknowledgments (emitting at 25% of window or queue drain instead of per-16 KB frame), raised outbound queue (`512`), writer/reader batch buffers (`256 KiB`), and `pump_stream_to_mux` buffer (`128 KiB`).
+- **Tuned Iroh QUIC Flow Control & Route Diagnostics (`src/iroh_transport.rs`, `src/client.rs`, `src/server.rs`):**
+  - Configured `QuicTransportConfig` with `8 MiB` stream receive window and `16 MiB` connection receive/send windows.
+  - Added `[iroh] client/server route=DIRECT|RELAY remote=... rtt=...ms` logging on `stderr`, plus background upgrade logging when a connection transitions from `RELAY` to `DIRECT`.
+- **Throughput Test (`tests/iroh_quic_test.rs`):** Added `test_iroh_quic_16mib_throughput` verifying 16 MiB SHA-256 integrity and throughput over `IrohQuicTransport + MuxCarrier`.
+
 ## [0.1.1] - 2026-12-13
 
 ### Fixed

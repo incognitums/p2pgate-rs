@@ -14,6 +14,7 @@ pub const MAX_TOTAL_CHANNELS: usize = 512;
 pub const MAX_FRAME: usize = 16 * 1024;
 pub const HEADER_BYTES: usize = 10;
 pub const CHANNEL_WINDOW: usize = 256 * 1024;
+pub const IROH_CHANNEL_WINDOW: usize = 2 * 1024 * 1024;
 pub const MAX_QUEUED: usize = 64 * 1024;
 pub const MAX_CHANNEL_QUEUE: usize = 1024 * 1024;
 pub const MUX_IDLE_MS: u64 = 5 * 60 * 1000;
@@ -155,6 +156,8 @@ pub struct MuxChannel {
     credit_out: Arc<Semaphore>,
     closed: Arc<Notify>,
     local_ended: bool,
+    pending_window_ack: u32,
+    window_refill_threshold: u32,
 }
 
 impl MuxChannel {
@@ -224,15 +227,20 @@ impl MuxChannel {
         let chunk = self.rx_in.recv().await?;
         let len = chunk.len() as u32;
         if len > 0 {
-            let _ = self
-                .tx_out
-                .send(OutboundFrame {
-                    frame_type: FrameType::Window,
-                    flags: 0,
-                    channel_id: self.id,
-                    payload: Bytes::copy_from_slice(&len.to_be_bytes()),
-                })
-                .await;
+            self.pending_window_ack = self.pending_window_ack.saturating_add(len);
+            if self.pending_window_ack >= self.window_refill_threshold || self.rx_in.is_empty() {
+                let ack = self.pending_window_ack;
+                self.pending_window_ack = 0;
+                let _ = self
+                    .tx_out
+                    .send(OutboundFrame {
+                        frame_type: FrameType::Window,
+                        flags: 0,
+                        channel_id: self.id,
+                        payload: Bytes::copy_from_slice(&ack.to_be_bytes()),
+                    })
+                    .await;
+            }
         }
         Some(chunk)
     }
@@ -326,8 +334,23 @@ impl MuxCarrier {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        Self::spawn_with_window(stream, is_server, initial_leftover, CHANNEL_WINDOW)
+    }
+
+    pub fn spawn_with_window<S>(
+        stream: S,
+        is_server: bool,
+        initial_leftover: Bytes,
+        channel_window: usize,
+    ) -> (Self, Option<mpsc::Receiver<MuxChannel>>)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let win = channel_window.max(CHANNEL_WINDOW);
+        let rx_in_cap = (win / MAX_FRAME).clamp(64, 256);
+        let refill_threshold = (win / 4).max(MAX_FRAME) as u32;
         let (mut reader, mut writer) = tokio::io::split(stream);
-        let (tx_out, mut rx_out) = mpsc::channel::<OutboundFrame>(256);
+        let (tx_out, mut rx_out) = mpsc::channel::<OutboundFrame>(512);
         let (tx_cmd, mut rx_cmd) = mpsc::channel::<CarrierCmd>(64);
         let (tx_accept, rx_accept) = if is_server {
             let (tx, rx) = mpsc::channel::<MuxChannel>(64);
@@ -338,7 +361,7 @@ impl MuxCarrier {
 
         // Writer task: batches available frames into a single write_all syscall
         tokio::spawn(async move {
-            let mut batch = BytesMut::with_capacity(128 * 1024);
+            let mut batch = BytesMut::with_capacity(256 * 1024);
             while let Some(frame) = rx_out.recv().await {
                 if encode_frame_into(
                     &mut batch,
@@ -351,7 +374,7 @@ impl MuxCarrier {
                 {
                     break;
                 }
-                while batch.len() < 64 * 1024 {
+                while batch.len() < 256 * 1024 {
                     match rx_out.try_recv() {
                         Ok(next) => {
                             if encode_frame_into(
@@ -380,7 +403,7 @@ impl MuxCarrier {
         let tx_out_clone = tx_out.clone();
         let tx_cmd_clone = tx_cmd.clone();
         tokio::spawn(async move {
-            let mut read_buf = BytesMut::with_capacity(128 * 1024);
+            let mut read_buf = BytesMut::with_capacity(256 * 1024);
             if !initial_leftover.is_empty() {
                 read_buf.extend_from_slice(&initial_leftover);
             }
@@ -411,8 +434,8 @@ impl MuxCarrier {
                                     }).await;
                                     continue;
                                 }
-                                let (tx_in, rx_in) = mpsc::channel::<Bytes>(64);
-                                let credit_out = Arc::new(Semaphore::new(CHANNEL_WINDOW));
+                                let (tx_in, rx_in) = mpsc::channel::<Bytes>(rx_in_cap);
+                                let credit_out = Arc::new(Semaphore::new(win));
                                 channels.insert(frame.channel_id, ChannelEntry {
                                     tx_in: Some(tx_in),
                                     credit_out: credit_out.clone(),
@@ -429,6 +452,8 @@ impl MuxCarrier {
                                     credit_out,
                                     closed: Arc::new(Notify::new()),
                                     local_ended: false,
+                                    pending_window_ack: 0,
+                                    window_refill_threshold: refill_threshold,
                                 };
                                 let reply_bytes = Bytes::from_static(br#"{"ok":true}"#);
                                 let _ = tx_out_clone.send(OutboundFrame {
@@ -442,8 +467,8 @@ impl MuxCarrier {
                         }
                         FrameType::OpenOk => {
                             if let Some(reply) = pending_open.remove(&frame.channel_id) {
-                                let (tx_in, rx_in) = mpsc::channel::<Bytes>(64);
-                                let credit_out = Arc::new(Semaphore::new(CHANNEL_WINDOW));
+                                let (tx_in, rx_in) = mpsc::channel::<Bytes>(rx_in_cap);
+                                let credit_out = Arc::new(Semaphore::new(win));
                                 channels.insert(frame.channel_id, ChannelEntry {
                                     tx_in: Some(tx_in),
                                     credit_out: credit_out.clone(),
@@ -460,6 +485,8 @@ impl MuxCarrier {
                                     credit_out,
                                     closed: Arc::new(Notify::new()),
                                     local_ended: false,
+                                    pending_window_ack: 0,
+                                    window_refill_threshold: refill_threshold,
                                 };
                                 let _ = reply.send(Ok(ch));
                             }
@@ -488,7 +515,7 @@ impl MuxCarrier {
                                 ]) as usize;
                                 if let Some(entry) = channels.get(&frame.channel_id) {
                                     let avail = entry.credit_out.available_permits();
-                                    let add = inc.min(CHANNEL_WINDOW.saturating_sub(avail));
+                                    let add = inc.min(win.saturating_sub(avail));
                                     if add > 0 {
                                         entry.credit_out.add_permits(add);
                                     }

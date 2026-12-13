@@ -23,7 +23,7 @@ where
     let (mut reader, mut writer) = tokio::io::split(stream);
     let mut tx_bytes = 0u64;
     let mut rx_bytes = initial_leftover.len() as u64;
-    let mut buf = vec![0u8; 32 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     let mut local_eof = false;
     let mut remote_eof = false;
 

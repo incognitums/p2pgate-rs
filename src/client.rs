@@ -1,6 +1,6 @@
 use crate::auth::{client_authenticate, AuthError, ClientHandshakeOptions};
 use crate::keygen::GateKeyPair;
-use crate::mux::{MuxCarrier, OpenRequest, DEFAULT_MAX_CHANNELS};
+use crate::mux::{MuxCarrier, OpenRequest, CHANNEL_WINDOW, DEFAULT_MAX_CHANNELS};
 use crate::relay::{handle_local_socks_client, pump_stream_to_mux};
 use bytes::Bytes;
 use std::sync::Arc;
@@ -37,10 +37,23 @@ pub enum EstablishedTunnel {
 }
 
 /// Performs client-side v3 authentication over an established transport stream and returns
-/// either a multiplexed `MuxCarrier` or raw stream mode.
+/// either a multiplexed `MuxCarrier` (configured with `CHANNEL_WINDOW`) or raw stream mode.
 pub async fn establish_authenticated_tunnel<S>(
+    stream: S,
+    cfg: &GateClientConfig,
+) -> Result<EstablishedTunnel, AuthError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    establish_authenticated_tunnel_with_window(stream, cfg, CHANNEL_WINDOW).await
+}
+
+/// Performs client-side v3 authentication over an established transport stream and returns
+/// either a multiplexed `MuxCarrier` configured with `channel_window` or raw stream mode.
+pub async fn establish_authenticated_tunnel_with_window<S>(
     mut stream: S,
     cfg: &GateClientConfig,
+    channel_window: usize,
 ) -> Result<EstablishedTunnel, AuthError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -57,7 +70,8 @@ where
     let pub_hex = cfg.key_pair.public_key_hex();
     let outcome = client_authenticate(&mut stream, &pub_hex, &opts).await?;
     if outcome.mux_enabled {
-        let (carrier, _) = MuxCarrier::spawn_with_leftover(stream, false, outcome.leftover);
+        let (carrier, _) =
+            MuxCarrier::spawn_with_window(stream, false, outcome.leftover, channel_window);
         Ok(EstablishedTunnel::Mux(carrier))
     } else {
         Ok(EstablishedTunnel::Raw)
