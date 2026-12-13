@@ -61,13 +61,29 @@ pub fn current_and_prev_slot_endpoint_ids(master_secret: &str) -> Result<(String
     Ok((cur_id, prev_id))
 }
 
-/// Parses a hex-encoded `EndpointId` (64-char Ed25519 public key) into an `EndpointAddr`.
+/// Parses a hex-encoded `EndpointId` (64-char Ed25519 public key) into an `EndpointAddr`,
+/// optionally attaching a direct `SocketAddr` (e.g. `127.0.0.1:12345`) for direct/local reachability.
 pub fn endpoint_addr_from_hex(id_hex: &str) -> Result<EndpointAddr, String> {
+    endpoint_addr_with_socket(id_hex, None)
+}
+
+/// Parses a hex-encoded `EndpointId` and an optional `SocketAddr` string into an `EndpointAddr`.
+pub fn endpoint_addr_with_socket(
+    id_hex: &str,
+    socket_addr_opt: Option<&str>,
+) -> Result<EndpointAddr, String> {
     let id: EndpointId = id_hex
         .trim()
         .parse()
         .map_err(|e| format!("invalid iroh EndpointId '{}': {}", id_hex, e))?;
-    Ok(EndpointAddr::from(id))
+    let mut addr = EndpointAddr::from(id);
+    if let Some(raw_sock) = socket_addr_opt.map(str::trim).filter(|s| !s.is_empty()) {
+        let sock: std::net::SocketAddr = raw_sock
+            .parse()
+            .map_err(|e| format!("invalid socket address '{}': {}", raw_sock, e))?;
+        addr = addr.with_ip_addr(sock);
+    }
+    Ok(addr)
 }
 
 /// Duplex stream wrapper bridging `iroh` QUIC `SendStream` and `RecvStream`
@@ -125,6 +141,11 @@ impl IrohQuicTransport {
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(cur_key)
             .alpns(vec![P2PGATE_QUIC_ALPN.to_vec()])
+            .bind_addr(std::net::SocketAddrV4::new(
+                std::net::Ipv4Addr::LOCALHOST,
+                0,
+            ))
+            .map_err(|e| format!("configure iroh server ipv4 bind: {}", e))?
             .bind()
             .await
             .map_err(|e| format!("bind iroh server endpoint: {}", e))?;
@@ -171,6 +192,27 @@ impl IrohQuicTransport {
         )
         .await;
         self.endpoint.addr()
+    }
+
+    /// Returns a direct IPv4/IPv6 socket address string from the endpoint's current addresses.
+    pub async fn bound_socket_addr_str(&self) -> Option<String> {
+        let ep_addr = self.addr().await;
+        let ip_addrs: Vec<std::net::SocketAddr> = ep_addr.ip_addrs().copied().collect();
+        ip_addrs
+            .iter()
+            .copied()
+            .find(|s| !s.ip().is_unspecified())
+            .or_else(|| {
+                ip_addrs.into_iter().map(|s| {
+                    let port = s.port();
+                    if s.is_ipv6() {
+                        std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))
+                    } else {
+                        std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port))
+                    }
+                }).next()
+            })
+            .map(|s| s.to_string())
     }
 
     /// Accepts one incoming QUIC bidirectional stream from a connected peer.

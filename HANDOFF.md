@@ -1,6 +1,6 @@
 # p2pgate-rs — Central Agent Handoff & Progress Log
 
-> **อัปเดตล่าสุด:** 2026-12-13 (Branch: `feat/full-test-and-bridge`)
+> **อัปเดตล่าสุด:** 2026-12-13 (Branch: `feat/iroh-quic-transport`)
 > **ตำแหน่งโปรเจกต์:** `D:\tunnel\p2pgate-rs`
 > **โปรเจกต์อ้างอิง (Source of Truth):** `D:\tunnel\p2pgate` (`v1.16.0`)
 > **โปรเจกต์ที่เรียกใช้งานปลายทาง:** `D:\tunnel\p2pbeam` (ผ่าน `P2PGATE_BIN`)
@@ -10,18 +10,21 @@
 ## 0. คำสั่งเริ่มต้นสำหรับ Agent ตัวถัดไป (Copy-Paste Prompt)
 
 ```text
-ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (Branch: feat/full-test-and-bridge, ผ่าน 25/25 integration tests + HyperDHT Sidecar + p2pbeam WebDAV E2E แล้ว)
+ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (Branch: feat/iroh-quic-transport, ผ่าน 26/26 integration tests + HyperDHT Sidecar + Native Rust QUIC iroh CLI round-trip แล้ว)
 1. อ่าน D:\tunnel\p2pgate-rs\HANDOFF.md และ D:\tunnel\p2pgate-rs\PLAN_AND_SPEC.md ก่อน
-2. รัน cargo test --release --test phase6_full_e2e_test เพื่อตรวจความพร้อม
-3. งานถัดไป: ปรับ httpHealth keep-alive ใน p2pbeam/cli.js สำหรับโหมด --p2pgate หรือเพิ่ม Native Rust QUIC P2P Transport (iroh)
+2. รัน cargo test --release เพื่อตรวจความพร้อมทั้งหมด
+3. งานถัดไป: Merge feat/iroh-quic-transport เข้า main และ/หรือเพิ่มการรองรับ --transport iroh ใน p2pbeam
 ```
 
 ---
 
 ## 1. สถานะปัจจุบัน (Current Status)
 
-- **เฟสปัจจุบัน:** **ครบ Phase 0–5 + Phase 6 Full E2E & HyperDHT Sidecar Bridge** บน Branch `feat/full-test-and-bridge`
-- **คอมไพล์และทดสอบล่าสุด:** `phase6_full_e2e_test` **ผ่านทั้งหมด 5/5 tests** (รวม **25/25 integration tests** ทั่วชุด `phase1..6`), `p2pgate-rs.exe verify` **PASS**, ทดสอบ P2P ข้ามเครื่อง **Google Colab Linux x86_64 ↔ Windows** ผ่าน HyperDHT สำเร็จ และทดสอบดึงไฟล์ `/dav/hello-rust.txt` ผ่าน `p2pbeam` + `P2PGATE_BIN` ได้ `HTTP 200` สำเร็จ
+- **เฟสปัจจุบัน:** **ครบ Phase 0–6 + Phase 7 Native Rust QUIC (`iroh`)** บน Branch `feat/iroh-quic-transport` (แตกจาก `main` commit `2562f7f`)
+- **คอมไพล์และทดสอบล่าสุด:**
+  - Integration tests ผ่านครบ **26/26 tests** (`phase1..6`: 25/25 + `iroh_quic_test`: 1/1)
+  - ทดสอบ CLI `server --transport iroh` และ `client --transport iroh --remote <id> --remote-addr <ip:port> --pin-stdin` บน Windows ผ่าน round-trip (`CLI_IROH_ECHO:HELLO_CLI_IROH_QUIC_2026`)
+  - ทดสอบ P2P ข้ามเครื่อง **Google Colab Linux x86_64 ↔ Windows** ผ่าน HyperDHT สำเร็จ และทดสอบดึงไฟล์ `/dav/hello-rust.txt` ผ่าน `p2pbeam` + `P2PGATE_BIN` ได้ `HTTP 200` สำเร็จ
 - **การทดสอบล่าสุด:**
   - `p2pgate-rs.exe --version` → `p2pgate 1.16.0-rs.0.1.0`
   - `p2pgate-rs.exe verify` → **PASS** (`HEADER_BYTES=10, MAX_FRAME=16384, CHANNEL_WINDOW=262144`)
@@ -135,4 +138,5 @@
 ### 2026-12-13 — Session 6 (Native Rust QUIC P2P Transport with `iroh` on `feat/iroh-quic-transport`)
 - เพิ่ม dependency `iroh = "1"` ใน `Cargo.toml` และสร้าง `src/iroh_transport.rs` (ALPN `p2pgate/quic/1`, rolling slot `SecretKey` / `EndpointId`, `QuicBiStream` implements `AsyncRead`/`AsyncWrite`, `accept_authenticated_mux_session`, `connect_authenticated_mux_carrier`, `spawn_runtime_accept_loop`)
 - เพิ่ม `start_client_tunnel_with_carrier` ใน `src/client.rs` และเชื่อม `--transport iroh` / `P2PGATE_TRANSPORT=iroh` ในคำสั่ง CLI `server` และ `client` ของ `src/main.rs` (ลบ unused import ออกเรียบร้อย)
-- เพิ่ม integration test `tests/iroh_quic_test.rs` และยืนยัน `cargo test --test iroh_quic_test` (**1/1 passed**) รวมถึง `cargo test --test phase6_full_e2e_test` (**5/5 passed**)
+- เพิ่มการรองรับ direct socket address (`endpoint_addr_with_socket`, `bound_socket_addr_str` ใน `src/iroh_transport.rs` และฟิลด์ `irohDirectAddr` + แฟล็ก `--remote-addr` / `--addr` ใน `src/main.rs`)
+- เพิ่ม integration test `tests/iroh_quic_test.rs` (**1/1 passed**), `cargo test --test phase6_full_e2e_test` (**5/5 passed**), และทดสอบรันโปรเซส CLI `server --transport iroh` + `client --transport iroh --remote <id> --remote-addr <ip:port> --pin-stdin` จนได้ round-trip `CLI_IROH_ECHO:HELLO_CLI_IROH_QUIC_2026` สำเร็จ

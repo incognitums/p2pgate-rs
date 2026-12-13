@@ -18,7 +18,7 @@ use p2pgate_rs::dht_bridge::{build_server_runtime_from_config, HyperDhtSidecar};
 use p2pgate_rs::doctor::run_doctor;
 use p2pgate_rs::hosts::{default_hosts_path, delete_host, read_hosts_file};
 use p2pgate_rs::iroh_transport::{
-    current_and_prev_slot_endpoint_ids, endpoint_addr_from_hex, IrohQuicTransport,
+    current_and_prev_slot_endpoint_ids, endpoint_addr_with_socket, IrohQuicTransport,
 };
 use p2pgate_rs::keygen::{
     default_client_key_path, expand_home, generate_client_key, load_client_key,
@@ -413,10 +413,10 @@ async fn main() {
                 None
             };
 
-            let iroh_id = if let Some(ref ep) = iroh_ep {
-                Some(ep.endpoint_id_hex())
-            } else {
-                None
+            let iroh_id = iroh_ep.as_ref().map(|ep| ep.endpoint_id_hex());
+            let iroh_direct_addr = match &iroh_ep {
+                Some(ep) => ep.bound_socket_addr_str().await,
+                None => None,
             };
 
             let pin = runtime.current_pin().await;
@@ -428,6 +428,7 @@ async fn main() {
                 "controlPort": ctrl_srv.as_ref().map(|c| c.port),
                 "sessionPin": pin,
                 "irohEndpointId": iroh_id,
+                "irohDirectAddr": iroh_direct_addr,
                 "publicKeys": sidecar.as_ref().map(|s| s.public_keys.clone()).unwrap_or_default(),
             });
             println!("{}", serde_json::to_string(&info).unwrap());
@@ -471,6 +472,8 @@ async fn main() {
             let use_iroh = transport_mode == "iroh" || transport_mode == "quic";
             let remote_endpoint = flag_value(&args, "--remote")
                 .or_else(|| flag_value(&args, "--endpoint-id"));
+            let remote_socket_addr = flag_value(&args, "--remote-addr")
+                .or_else(|| flag_value(&args, "--addr"));
             let no_dht = has_flag(&args, "--no-dht");
             let pin_stdin = has_flag(&args, "--pin-stdin");
 
@@ -534,13 +537,14 @@ async fn main() {
                         }
                     },
                 };
-                let remote_addr = match endpoint_addr_from_hex(&remote_hex) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        eprintln!("IROH ENDPOINT ADDR ERROR: {}", e);
-                        std::process::exit(1);
-                    }
-                };
+                let remote_addr =
+                    match endpoint_addr_with_socket(&remote_hex, remote_socket_addr.as_deref()) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            eprintln!("IROH ENDPOINT ADDR ERROR: {}", e);
+                            std::process::exit(1);
+                        }
+                    };
                 let carrier = match ep.connect_authenticated_mux_carrier(remote_addr, &cli_cfg).await {
                     Ok(c) => c,
                     Err(e) => {
