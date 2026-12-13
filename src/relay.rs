@@ -6,8 +6,13 @@ use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// Bidirectional pump between a local TCP/Async stream and a `MuxChannel`.
-pub async fn pump_stream_to_mux<S>(mut stream: S, mut channel: MuxChannel, initial_leftover: Bytes) -> io::Result<(u64, u64)>
+/// Bidirectional pump between a local TCP/Async stream and a `MuxChannel` with proper
+/// TCP half-close (`shutdown_write` / `FIN`) support in both directions.
+pub async fn pump_stream_to_mux<S>(
+    mut stream: S,
+    mut channel: MuxChannel,
+    initial_leftover: Bytes,
+) -> io::Result<(u64, u64)>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -19,34 +24,42 @@ where
     let mut tx_bytes = 0u64;
     let mut rx_bytes = initial_leftover.len() as u64;
     let mut buf = vec![0u8; 32 * 1024];
+    let mut local_eof = false;
+    let mut remote_eof = false;
 
-    loop {
+    while !(local_eof && remote_eof) {
         tokio::select! {
-            read_res = reader.read(&mut buf) => {
+            read_res = reader.read(&mut buf), if !local_eof => {
                 match read_res {
                     Ok(0) => {
-                        let _ = channel.close().await;
-                        break;
+                        local_eof = true;
+                        let _ = channel.shutdown_write().await;
                     }
                     Ok(n) => {
                         tx_bytes += n as u64;
-                        channel.write_all(&buf[..n]).await?;
+                        if let Err(e) = channel.write_all(&buf[..n]).await {
+                            let _ = channel.reset().await;
+                            return Err(e);
+                        }
                     }
                     Err(e) => {
-                        let _ = channel.close().await;
+                        let _ = channel.reset().await;
                         return Err(e);
                     }
                 }
             }
-            mux_chunk = channel.recv() => {
+            mux_chunk = channel.recv(), if !remote_eof => {
                 match mux_chunk {
                     Some(data) => {
                         rx_bytes += data.len() as u64;
-                        writer.write_all(&data).await?;
+                        if let Err(e) = writer.write_all(&data).await {
+                            let _ = channel.reset().await;
+                            return Err(e);
+                        }
                     }
                     None => {
+                        remote_eof = true;
                         let _ = writer.shutdown().await;
-                        break;
                     }
                 }
             }
@@ -59,26 +72,35 @@ where
 /// Server-side handler for an accepted SOCKS5 Mux channel: validates against `allowlist`
 /// (including full DNS resolution check), connects to target TCP, and pumps traffic.
 pub async fn serve_socks_mux_channel(
-    channel: MuxChannel,
+    mut channel: MuxChannel,
     req: OpenRequest,
     allowlist: &[AllowEntry],
 ) -> io::Result<(u64, u64)> {
     let target_spec = req.target.unwrap_or_default();
     let Some(host_port) = target_spec.strip_prefix("socks:") else {
-        let _ = channel.close().await;
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a socks channel"));
+        let _ = channel.reset().await;
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a socks channel",
+        ));
     };
     let Some((host, port_str)) = host_port.rsplit_once(':') else {
-        let _ = channel.close().await;
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid socks target"));
+        let _ = channel.reset().await;
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid socks target",
+        ));
     };
     let port: u16 = port_str
         .parse()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid socks port"))?;
 
     let Some(resolved_ip) = resolve_allowed_host(host, port, allowlist).await else {
-        let _ = channel.close().await;
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "SOCKS_DENIED"));
+        let _ = channel.reset().await;
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SOCKS_DENIED",
+        ));
     };
 
     let target_stream = TcpStream::connect((resolved_ip.as_str(), port)).await?;

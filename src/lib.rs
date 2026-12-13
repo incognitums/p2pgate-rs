@@ -11,6 +11,7 @@ pub mod config_loader;
 pub mod control;
 pub mod crypto;
 pub mod device_registry;
+pub mod dht_bridge;
 pub mod doctor;
 pub mod file_server;
 pub mod hosts;

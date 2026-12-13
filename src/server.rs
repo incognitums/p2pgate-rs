@@ -346,14 +346,14 @@ impl GateServerRuntime {
         }
     }
 
-    async fn run_mux_session<S>(self: &Arc<Self>, stream: S, _leftover: Bytes)
+    async fn run_mux_session<S>(self: &Arc<Self>, stream: S, leftover: Bytes)
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (_carrier, Some(mut accept_rx)) = MuxCarrier::spawn(stream, true) else {
+        let (_carrier, Some(mut accept_rx)) = MuxCarrier::spawn_with_leftover(stream, true, leftover) else {
             return;
         };
-        while let Some(ch) = accept_rx.recv().await {
+        while let Some(mut ch) = accept_rx.recv().await {
             let rt = self.clone();
             tokio::spawn(async move {
                 let target_spec = ch.meta.target.clone().unwrap_or_default();

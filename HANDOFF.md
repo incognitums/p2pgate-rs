@@ -1,6 +1,6 @@
 # p2pgate-rs — Central Agent Handoff & Progress Log
 
-> **อัปเดตล่าสุด:** 2026-12-13
+> **อัปเดตล่าสุด:** 2026-12-13 (Branch: `feat/full-test-and-bridge`)
 > **ตำแหน่งโปรเจกต์:** `D:\tunnel\p2pgate-rs`
 > **โปรเจกต์อ้างอิง (Source of Truth):** `D:\tunnel\p2pgate` (`v1.16.0`)
 > **โปรเจกต์ที่เรียกใช้งานปลายทาง:** `D:\tunnel\p2pbeam` (ผ่าน `P2PGATE_BIN`)
@@ -10,19 +10,20 @@
 ## 0. คำสั่งเริ่มต้นสำหรับ Agent ตัวถัดไป (Copy-Paste Prompt)
 
 ```text
-ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (ครบทุกเฟส Phase 0–5 แล้ว)
+ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (Branch: feat/full-test-and-bridge, ผ่าน 25/25 integration tests + HyperDHT Sidecar + p2pbeam WebDAV E2E แล้ว)
 1. อ่าน D:\tunnel\p2pgate-rs\HANDOFF.md และ D:\tunnel\p2pgate-rs\PLAN_AND_SPEC.md ก่อน
-2. รัน cargo test --release เพื่อตรวจความพร้อมทั้งหมด
-3. งานถัดไป: เชื่อม HyperDHT Sidecar Bridge เข้ากับ p2pbeam (ผ่าน P2PGATE_BIN) หรือเพิ่ม Native Rust QUIC P2P Transport (iroh)
+2. รัน cargo test --release --test phase6_full_e2e_test เพื่อตรวจความพร้อม
+3. งานถัดไป: ปรับ httpHealth keep-alive ใน p2pbeam/cli.js สำหรับโหมด --p2pgate หรือเพิ่ม Native Rust QUIC P2P Transport (iroh)
 ```
 
 ---
 
 ## 1. สถานะปัจจุบัน (Current Status)
 
-- **เฟสปัจจุบัน:** **ครบสมบูรณ์ทั้ง 5 เฟส (Phase 0 – Phase 5)** — พอร์ตแกนหลักและ CLI ของ `p2pgate` v1.16.0 เป็น Native Rust ครบชุด
-- **คอมไพล์และทดสอบล่าสุด:** `cargo test --release` **ผ่านทั้งหมด 20/20 integration tests** (`phase1_cross_test`: 5/5, `phase2_proxy_test`: 4/4, `phase3_lifecycle_test`: 4/4, `phase4_web_share_test`: 5/5, `phase5_cli_doctor_test`: 2/2) และ `p2pgate-rs.exe verify` **PASS**
+- **เฟสปัจจุบัน:** **ครบ Phase 0–5 + Phase 6 Full E2E & HyperDHT Sidecar Bridge** บน Branch `feat/full-test-and-bridge`
+- **คอมไพล์และทดสอบล่าสุด:** `phase6_full_e2e_test` **ผ่านทั้งหมด 5/5 tests** (รวม **25/25 integration tests** ทั่วชุด `phase1..6`), `p2pgate-rs.exe verify` **PASS**, ทดสอบ P2P ข้ามเครื่อง **Google Colab Linux x86_64 ↔ Windows** ผ่าน HyperDHT สำเร็จ และทดสอบดึงไฟล์ `/dav/hello-rust.txt` ผ่าน `p2pbeam` + `P2PGATE_BIN` ได้ `HTTP 200` สำเร็จ
 - **การทดสอบล่าสุด:**
+  - `p2pgate-rs.exe --version` → `p2pgate 1.16.0-rs.0.1.0`
   - `p2pgate-rs.exe verify` → **PASS** (`HEADER_BYTES=10, MAX_FRAME=16384, CHANNEL_WINDOW=262144`)
   - `p2pgate-rs.exe bench --mb 256` → **PASS**:
     - Raw TCP Baseline: `0.148 s` (**1,734.1 MB/s**)
@@ -36,11 +37,12 @@
 
 | ไฟล์ | สถานะ | รายละเอียด |
 | :--- | :--- | :--- |
-| `Cargo.toml` | Active | Dependencies: `tokio`, `bytes`, `serde`, `serde_json`, `hkdf`, `hmac`, `sha2`, `hex`, `rand`, `zstd`, `flate2` |
-| `src/mux.rs` | Phase 0 Done | 10-byte Big-Endian Mux framing, Credit window 256 KB, batched writer; *ยังต้องเพิ่ม Half-close `FIN` tracking และ Idle/Keepalive timer ให้ครบตาม `p2pgate/src/mux.js`* |
-| `src/crypto.rs` | Phase 0 Partial | มี `assert_master_secret`, `generate_master_secret`, `get_slot`, `derive_slot_seed`, `pbkdf2_hmac_sha256`; *ยังต้องเพิ่ม SCRAM-SHA-256 (`scrypt`) และ `classify_credential`* |
-| `src/compress.rs` | Phase 0 Partial | มี `compress_chunk`, `decompress_chunk`, `DecompressGuard` (4 GiB / 1000×); *ยังต้องเพิ่มโหมด `auto` (sample 32 KiB / 60 ms)* |
-| `src/main.rs` | Prototype CLI | รองรับคำสั่ง `verify` และ `bench --mb <N>` (ภายหลังต้องแยกเป็น `src/lib.rs` + `src/main.rs`) |
+| `Cargo.toml` | Active | Dependencies: `tokio`, `bytes`, `serde`, `serde_json`, `hkdf`, `hmac`, `sha2`, `hex`, `rand`, `zstd`, `flate2`, `scrypt`, `ed25519-dalek`, `aes-gcm`, `subtle`, `qrcode`, `base64` |
+| `src/mux.rs` | Done | 10-byte Big-Endian Mux framing, Credit window 256 KB, `spawn_with_leftover`, Half-close `shutdown_write` / `reset`, `PING/PONG` keepalive (30s) และล้าง stale half-close channel |
+| `src/compress.rs` | Done | Zstd/Gzip + Zip-bomb guard + `sample_compressible` (`32 KiB` / `60 ms` / `<= 0.90`) และ `pick_algorithm` |
+| `src/dht_bridge.rs` | Done | HyperDHT Sidecar Bridge (`server` current/next slot seeds, `client` current/prev slot pubkeys, `pause`/`resume` duplex pump, Windows `CREATE_NO_WINDOW` `0x08000000`, `build_server_runtime_from_config`) |
+| `src/main.rs` | Done | Native CLI รองรับ `--version`, `verify`, `bench`, `server`, `client`, `setup`, `keygen`, `doctor`, `config`, `master`, `hosts`, `audit`, `share-link` |
+| `tests/phase6_full_e2e_test.rs` | Done | Full E2E tests (5/5 passing): auto compression & zip-bomb guard, 8-stream `FIN` half-close, `TwoStep` & lockout, live Rust ↔ Node.js handshake/Mux, CLI `server`/`client` process test |
 | `PLAN_AND_SPEC.md` | Active | แผนงาน 5 เฟสและสเปกโปรโตคอลฉบับเต็ม |
 | `HANDOFF.md` | Active | เอกสารส่งต่องานส่วนกลางฉบับนี้ |
 
@@ -50,21 +52,21 @@
 
 | โมดูลต้นทาง (`p2pgate/src/`) | ปลายทางใน Rust | เฟส | สถานะ | หมายเหตุสำคัญ |
 | :--- | :--- | :---: | :---: | :--- |
-| `mux.js` | `src/mux.rs` | P0/P2 | 🟡 In Progress | Core framing เสร็จแล้ว; เหลือ `FIN` half-close, `OPEN_ERR` payload, idle/keepalive |
+| `mux.js` | `src/mux.rs` | P0/P2 | ✅ Done | ครบทั้ง `spawn_with_leftover`, `shutdown_write` (`FIN`), `reset`, keepalive `PING/PONG` และ `MUX_BUSY` (`OPEN_ERR`) |
 | `crypto-utils.js` | `src/crypto.rs` | P0/P1 | ✅ Done | ครบทั้ง HKDF slot, `scrypt` SCRAM verifier/proof, `classifyCredential`, constant-time compare |
-| `compress.js` | `src/compress.rs` | P0/P2 | 🟡 In Progress | Zstd/Gzip + bomb guard เสร็จแล้ว; เหลือ `auto` sampling 32 KiB/60 ms |
+| `compress.js` | `src/compress.rs` | P0/P2 | ✅ Done | ครบทั้ง Zstd/Gzip, Zip-bomb guard, `sample_compressible` (`32 KiB` / `60 ms`) และ `pick_algorithm` |
 | `keygen.js` | `src/keygen.rs` | P1 | ✅ Done | Ed25519 keypair + AES-256-GCM encrypted key file v2 (ทดสอบแลกเปลี่ยนกับ Node.js ผ่านแล้ว) |
 | `auth.js` | `src/auth.rs` | P1 | ✅ Done | `read_control_line`, `peek_control_line` (เก็บ `leftover`), client/server SCRAM handshake v3 |
 | `auth-guard.js` | `src/auth_guard.rs` | P1 | ✅ Done | Rate-limit / lockout 3 ระดับ (15m / 6h / permanent) + JSON state persistence |
 | `device-registry.js` | `src/device_registry.rs` | P1 | ✅ Done | Parser ไฟล์ `trusted_devices` (`trusted`, `scram`, `expires=`) + policy evaluator |
 | `allowlist.js` | `src/allowlist.rs` | P1 | ✅ Done | IPv4 CIDR matching + DNS all-A-record verification |
-| `socks.js` | `src/socks.rs` | P2 | ✅ Done | SOCKS5 CONNECT (no-auth, IPv4 + Domain) + `src/relay.rs` SOCKS5-over-Mux |
+| `socks.js` | `src/socks.rs` | P2 | ✅ Done | SOCKS5 CONNECT (no-auth, IPv4 + Domain) + `src/relay.rs` SOCKS5-over-Mux + `FIN` half-close |
 | `udp.js` | `src/udp.rs` | P2 | ✅ Done | `[u16 BE len][payload]` max 1200 bytes + stateful decoder |
 | `target-probe.js` | `src/target_probe.rs` | P2 | ✅ Done | Async TCP banner/HTTP probe (`ssh`, `http`, `unknown`) |
 | `hosts.js` | `src/hosts.rs` | P2 | ✅ Done | Atomic CRUD สำหรับ `~/.p2pgate/hosts.json` |
 | `audit-log.js` | `src/audit_log.rs` | P3 | ✅ Done | JSONL audit writer + redaction (`pin|password|secret|token...`) + size rotation |
-| `server.js` | `src/server.rs` | P3 | ✅ Done | `GateServerRuntime` (Hybrid/KeyOnly/TwoStep, Fastpath, SCRAM, Multi-target, Mux, SOCKS5) + Loopback Bridge |
-| `client.js` | `src/client.rs` | P3 | ✅ Done | `GateClientConfig` + `establish_authenticated_tunnel` + local TCP/SOCKS5 Mux tunnel |
+| `server.js` | `src/server.rs` + `src/dht_bridge.rs` | P3/P6 | ✅ Done | `GateServerRuntime` + Loopback Bridge + HyperDHT Sidecar Bridge |
+| `client.js` | `src/client.rs` + `src/dht_bridge.rs` | P3/P6 | ✅ Done | `GateClientConfig` + `establish_authenticated_tunnel` + `spawn_with_leftover` + HyperDHT Client Sidecar |
 | `master.js` | `src/master.rs` | P3 | ✅ Done | Master secret rotation, SHA-256 12-char fingerprint, atomic backup |
 | `control.js` | `src/control.rs` | P3 | ✅ Done | Control IPC v2 server + constant-time token verification |
 | `share.js` | `src/share.rs` | P4 | ✅ Done | `p2pgate://` base64url link encoder/decoder + TTL expiry validation |
@@ -80,16 +82,16 @@
 | `i18n.js` | `src/i18n.rs` | P5 | ✅ Done | Bilingual EN / TH detection & translation helper |
 | `setup-wizard.js` + `quickstart.js` | `src/quickstart.rs` | P5 | ✅ Done | One-shot server/client password config generator + `quickstart.txt` |
 | `doctor.js` | `src/doctor.rs` | P5 | ✅ Done | Environment, key, port, and AuthGuard diagnostics (`--json` supported) |
-| `cli.js` | `src/main.rs` | P5 | ✅ Done | Native CLI (`setup`, `keygen`, `doctor`, `config`, `master`, `hosts`, `audit`, `share-link`, `verify`, `bench`) |
-| `self-test.js` | `tests/phase1..5_*.rs` | P1–P5 | ✅ Done | 20 integration & cross-language tests passing via `cargo test --release` |
+| `cli.js` | `src/main.rs` | P5/P6 | ✅ Done | Native CLI (`--version`, `server`, `client`, `setup`, `keygen`, `doctor`, `config`, `master`, `hosts`, `audit`, `share-link`, `verify`, `bench`) |
+| `self-test.js` | `tests/phase1..6_*.rs` | P1–P6 | ✅ Done | 25/25 integration & cross-language tests passing via `cargo test --release` |
 
 ---
 
 ## 4. ข้อควรระวังทางวิศวกรรม (Engineering Guardrails สำหรับ Agent)
 
-1. **ห้ามทำ Byte หล่นหลัง Auth Handshake:** ใน `readControlLine` และ `peekControlLine` ต้องคืน `leftover: Bytes` (ข้อมูลที่อ่านเกิน `\n` แรกเข้ามาใน buffer แล้ว) ส่งต่อไปให้ `MuxCarrier` หรือ TCP stream เสมอ มิฉะนั้นข้อมูลต้นสตรีมจะหาย (เคยเกิดบั๊กนี้ใน `p2pgate` v1.15 และแก้แล้วใน v1.16.0)
+1. **ห้ามทำ Byte หล่นหลัง Auth Handshake:** ใน `readControlLine` และ `peekControlLine` ต้องคืน `leftover: Bytes` และส่งต่อเข้า `MuxCarrier::spawn_with_leftover` เสมอ (รวมถึงฝั่ง Node.js `p2pgate/src/auth.js` ที่เรียก `stream.pause()` หลังอ่านบรรทัด ต้องเรียก `stream.resume()` ก่อนอ่านบรรทัดถัดไปหรือส่งต่อให้ `MuxCarrier`)
 2. **ลำดับการตรวจ Credential (`classifyCredential`):** ต้องเช็ก `len >= 12` (โหมด `pwd`) **ก่อน** เช็ก `5+5` มีขีดคั่น (โหมด `pin`) เสมอ เพื่อไม่ให้รหัสผ่าน 12+ ตัวอักษรที่มีขีดกลางถูกแปลงเป็นตัวพิมพ์ใหญ่
-3. **HyperDHT Compatibility:** ห้ามแก้รูปแบบ Seed ของ `derive_slot_seed` (`HKDF-SHA256` + `p2pgate-v1-rolling-slot` + `slot:<u64>`) เพราะต้องได้ Ed25519 Public Key ตัวเดียวกับ `HyperDHT.keyPair(seed)` เป๊ะๆ
+3. **HyperDHT Compatibility:** ห้ามแก้รูปแบบ Seed ของ `derive_slot_seed` (`HKDF-SHA256` + `p2pgate-v1-rolling-slot` + `slot:<u64>`) เพราะต้องได้ Ed25519 Public Key ตัวเดียวกับ `HyperDHT.keyPair(seed)` เป๊ะๆ และบน Windows ต้องตั้ง `.creation_flags(0x08000000)` (`CREATE_NO_WINDOW`) ให้โปรเซสลูกของ sidecar เมื่อเรียกแบบ detached
 4. **อัปเดตเอกสารนี้ทุกครั้ง:** เมื่อจบแต่ละงาน ให้บันทึกผล Benchmark / Test และอัปเดตสถานะในตารางข้อ 3 ทันที
 
 ---
@@ -122,3 +124,9 @@
   - **Mux Throughput (256 MB, 16 KB frame, 256 KB window):** Rust `536.3 MB/s` (1 ch) / `539.7 MB/s` (4 ch) vs Node.js `123.4 MB/s` (**เร็วขึ้น ~4.3×**)
   - **Peak RAM (RSS) ระหว่างโอน 256 MB:** Rust `6.9 MB` vs Node.js `74.5 MB` (**ประหยัด RAM ~10.8×**, ขนาดไฟล์ไบนารีเดี่ยว `1.99 MB`)
 
+### 2026-12-13 — Session 5 (Phase 6 Full E2E, HyperDHT Sidecar Bridge, Colab Linux P2P & p2pbeam WebDAV)
+- แตก Branch `feat/full-test-and-bridge` และเก็บตก `src/mux.rs` (`FIN` half-close, `reset`, `PING/PONG` keepalive, `spawn_with_leftover`) และ `src/compress.rs` (`sample_compressible` 32 KiB, `pick_algorithm`)
+- เพิ่ม `src/dht_bridge.rs` (HyperDHT Sidecar Bridge + Windows `CREATE_NO_WINDOW`) และคำสั่ง CLI `--version`, `server`, `client` ใน `src/main.rs`
+- เพิ่มชุดทดสอบ `tests/phase6_full_e2e_test.rs` — ผ่าน **5/5 tests** (`25/25` รวมทั้งโปรเจกต์)
+- ทดสอบ P2P ข้ามเครือข่ายจริงผ่าน HyperDHT ระหว่าง **Google Colab Linux x86_64 (Server) ↔ Windows (Client)** สำเร็จ (round-trip echo ผ่าน NAT สำเร็จ) และปิด Colab session เรียบร้อย
+- ทดสอบเชื่อมกับ `p2pbeam` (`P2PGATE_BIN=p2pgate-rs.exe`) บนโฟลเดอร์ `stateDir` และพอร์ตแยก (`19894` / `19895`) ดึงไฟล์ `/dav/hello-rust.txt` ได้ `HTTP 200` สำเร็จ

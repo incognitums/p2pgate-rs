@@ -57,7 +57,7 @@ where
     let pub_hex = cfg.key_pair.public_key_hex();
     let outcome = client_authenticate(&mut stream, &pub_hex, &opts).await?;
     if outcome.mux_enabled {
-        let (carrier, _) = MuxCarrier::spawn(stream, false);
+        let (carrier, _) = MuxCarrier::spawn_with_leftover(stream, false, outcome.leftover);
         Ok(EstablishedTunnel::Mux(carrier))
     } else {
         Ok(EstablishedTunnel::Raw)
@@ -97,11 +97,13 @@ pub async fn start_loopback_client_tunnel(
         .map_err(|e| format!("connect bridge: {}", e))?;
     let _ = bridge_sock.set_nodelay(true);
 
-    let pub_line = format!("{}\n", cfg.key_pair.public_key_hex());
-    bridge_sock
-        .write_all(pub_line.as_bytes())
-        .await
-        .map_err(|e| format!("write bridge header: {}", e))?;
+    if std::env::var("P2PGATE_RAW_DHT_PROXY").as_deref() != Ok("1") {
+        let pub_line = format!("{}\n", cfg.key_pair.public_key_hex());
+        bridge_sock
+            .write_all(pub_line.as_bytes())
+            .await
+            .map_err(|e| format!("write bridge header: {}", e))?;
+    }
 
     let tunnel = establish_authenticated_tunnel(bridge_sock, &cfg)
         .await
