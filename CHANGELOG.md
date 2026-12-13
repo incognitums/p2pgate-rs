@@ -2,6 +2,12 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.1] - 2026-12-13
+
+### Fixed
+- **Cross-Machine `iroh` QUIC Hole Punching (`src/iroh_transport.rs`):** Removed the `Ipv4Addr::LOCALHOST` bind restriction on the `iroh` QUIC UDP server endpoint (`bind_server`) so LAN/WAN hole punching works across devices while keeping all service ports (`localPort` / `targetHost` / Web UI) strictly `127.0.0.1`-only.
+- **Direct Address Hint Selection (`bound_socket_addr_str`):** Preferred non-loopback IPv4/IPv6 addresses for `irohDirectAddr` before falling back to loopback.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

@@ -141,11 +141,6 @@ impl IrohQuicTransport {
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(cur_key)
             .alpns(vec![P2PGATE_QUIC_ALPN.to_vec()])
-            .bind_addr(std::net::SocketAddrV4::new(
-                std::net::Ipv4Addr::LOCALHOST,
-                0,
-            ))
-            .map_err(|e| format!("configure iroh server ipv4 bind: {}", e))?
             .bind()
             .await
             .map_err(|e| format!("bind iroh server endpoint: {}", e))?;
@@ -201,7 +196,19 @@ impl IrohQuicTransport {
         ip_addrs
             .iter()
             .copied()
-            .find(|s| !s.ip().is_unspecified())
+            .find(|s| s.is_ipv4() && !s.ip().is_unspecified() && !s.ip().is_loopback())
+            .or_else(|| {
+                ip_addrs
+                    .iter()
+                    .copied()
+                    .find(|s| s.is_ipv6() && !s.ip().is_unspecified() && !s.ip().is_loopback())
+            })
+            .or_else(|| {
+                ip_addrs
+                    .iter()
+                    .copied()
+                    .find(|s| !s.ip().is_unspecified())
+            })
             .or_else(|| {
                 ip_addrs.into_iter().map(|s| {
                     let port = s.port();
