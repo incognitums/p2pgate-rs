@@ -216,10 +216,13 @@ async fn test_verification_modes_and_lockout_enforcement() {
 
 #[tokio::test]
 async fn test_live_cross_language_rust_client_to_nodejs_server_and_vice_versa() {
-    let p2pgate_dir = Path::new("D:\\tunnel\\p2pgate");
+    let p2pgate_dir = std::env::var_os("P2PGATE_NODE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../p2pgate"));
     if !p2pgate_dir.exists() {
         return;
     }
+    let p2pgate_js = p2pgate_dir.to_string_lossy().replace('\\', "/");
 
     // 1. Live Rust Client -> Node.js Server (full v3 SCRAM handshake + MuxCarrier)
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -233,9 +236,9 @@ async fn test_live_cross_language_rust_client_to_nodejs_server_and_vice_versa() 
         r#"
         const net = require('node:net');
         const crypto = require('node:crypto');
-        const c = require('D:/tunnel/p2pgate/src/crypto-utils');
-        const {{ AUTH_VERSION, AUTH_STATUS, encodeControl, decodeControl, readControlLine }} = require('D:/tunnel/p2pgate/src/auth');
-        const {{ FrameParser, encodeFrame, TYPE }} = require('D:/tunnel/p2pgate/src/mux');
+        const c = require('{p2pgate_js}/src/crypto-utils');
+        const {{ AUTH_VERSION, AUTH_STATUS, encodeControl, decodeControl, readControlLine }} = require('{p2pgate_js}/src/auth');
+        const {{ FrameParser, encodeFrame, TYPE }} = require('{p2pgate_js}/src/mux');
 
         const sock = net.connect({{ host: '127.0.0.1', port: {port} }}, async () => {{
           try {{
@@ -369,8 +372,8 @@ async fn test_live_cross_language_rust_client_to_nodejs_server_and_vice_versa() 
         r#"
         const net = require('node:net');
         const assert = require('node:assert/strict');
-        const {{ AUTH_VERSION, AUTH_STATUS, encodeControl, decodeControl, readControlLine }} = require('D:/tunnel/p2pgate/src/auth');
-        const {{ MuxCarrier }} = require('D:/tunnel/p2pgate/src/mux');
+        const {{ AUTH_VERSION, AUTH_STATUS, encodeControl, decodeControl, readControlLine }} = require('{p2pgate_js}/src/auth');
+        const {{ MuxCarrier }} = require('{p2pgate_js}/src/mux');
 
         const sock = net.connect({{ host: '127.0.0.1', port: {bridge_port} }}, async () => {{
           sock.setNoDelay(true);

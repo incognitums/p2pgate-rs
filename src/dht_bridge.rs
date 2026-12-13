@@ -20,8 +20,6 @@ function loadHyperDHT() {
     path.resolve(process.cwd(), 'node_modules', 'hyperdht'),
     path.resolve(process.cwd(), '..', 'p2pgate', 'node_modules', 'hyperdht'),
     path.resolve(process.cwd(), '..', 'p2pbeam', 'node_modules', 'hyperdht'),
-    'D:/tunnel/p2pgate/node_modules/hyperdht',
-    'D:/tunnel/p2pbeam/node_modules/hyperdht',
     'hyperdht'
   ].filter(Boolean);
   for (const c of candidates) {

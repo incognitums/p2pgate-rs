@@ -1,8 +1,8 @@
 # p2pgate-rs — Migration Plan & Technical Specification
 
 > **สถานะเอกสาร:** Baseline v0.1.0 (อัปเดตล่าสุด: 2026-12-13)
-> **โปรเจกต์ต้นทาง:** `D:\tunnel\p2pgate` (`p2pgate` v1.16.0, Apache-2.0)
-> **โปรเจกต์ปลายทาง:** `D:\tunnel\p2pgate-rs`
+> **Reference Implementation:** `p2pgate` (`v1.16.0`, Apache-2.0)
+> **Target Repository:** `p2pgate-rs`
 > **ผู้รับผิดชอบ:** incognitums & AI Agents
 
 ---
@@ -25,7 +25,7 @@
 
 ## 2. ข้อกำหนดทางเทคนิค (Wire-Protocol Specification)
 
-ทุกโมดูลใน `p2pgate-rs` **ต้อง** ตรงกับค่าคงที่และรูปแบบข้อมูลของ `D:\tunnel\p2pgate\src\*` ดังนี้:
+ทุกโมดูลใน `p2pgate-rs` **ต้อง** ตรงกับค่าคงที่และรูปแบบข้อมูลของ `p2pgate/src/*` ดังนี้:
 
 ### 2.1 Cryptography & Key Management (`src/crypto.rs`, `src/keygen.rs`)
 - **Master Secret:** 32 random bytes เข้ารหัสเป็น 64 lowercase hex characters (`^[0-9a-f]{64}$`), ต้องมี byte ไม่ซ้ำกันอย่างน้อย 8 ค่า
@@ -82,7 +82,7 @@
 ## 3. แผนงานแบ่ง 5 เฟส (5-Phase Execution Roadmap)
 
 ### Phase 0: Data-Plane & Benchmark Prototype — **[COMPLETED]**
-- [x] สร้างโปรเจกต์แยก `D:\tunnel\p2pgate-rs`
+- [x] สร้างโปรเจกต์แยก `p2pgate-rs`
 - [x] พอร์ต Mux framing 10 ไบต์ + Flow Control (`src/mux.rs`)
 - [x] พอร์ต HKDF-SHA256 rolling slot (`src/crypto.rs`) และ Zstd/Gzip + Zip-bomb guard (`src/compress.rs`)
 - [x] ทดสอบ Benchmark 256 MB Loopback: Rust Mux ทำได้ **498.3 MB/s** (1 ch) และ **509.7 MB/s** (4 ch) เร็วกว่า Node.js Mux (**156.9 MB/s**) **~3.2 เท่า**

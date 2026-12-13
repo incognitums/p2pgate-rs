@@ -149,10 +149,13 @@ async fn test_leftover_preservation_and_live_scram_handshake() {
 
 #[test]
 fn test_cross_language_compatibility_with_nodejs_p2pgate() {
-    let p2pgate_dir = Path::new("D:\\tunnel\\p2pgate");
+    let p2pgate_dir = std::env::var_os("P2PGATE_NODE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../p2pgate"));
     if !p2pgate_dir.exists() {
         return; // Skip if sibling repo not present
     }
+    let p2pgate_js = p2pgate_dir.to_string_lossy().replace('\\', "/");
 
     let tmp_dir = std::env::temp_dir().join("p2pgate_rs_cross_node");
     let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -184,8 +187,8 @@ fn test_cross_language_compatibility_with_nodejs_p2pgate() {
     let node_script = format!(
         r#"
         const assert = require('node:assert/strict');
-        const c = require('D:/tunnel/p2pgate/src/crypto-utils');
-        const k = require('D:/tunnel/p2pgate/src/keygen');
+        const c = require('{p2pgate_js}/src/crypto-utils');
+        const k = require('{p2pgate_js}/src/keygen');
         (async () => {{
           const pubHex = c.deriveServerPublicKeyHex({master_secret:?}, {slot});
           assert.equal(pubHex, {expected_slot_pub:?}, 'slot public key mismatch');

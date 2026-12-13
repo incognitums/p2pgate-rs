@@ -1,0 +1,51 @@
+{
+  "name": "p2pgate-rs",
+  "version": "0.1.0",
+  "description": "High-performance Rust port of p2pgate with Native QUIC (iroh) and HyperDHT transports",
+  "license": "Apache-2.0",
+  "author": "incognitums",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/incognitums/p2pgate-rs.git",
+    "directory": "npm"
+  },
+  "bugs": {
+    "url": "https://github.com/incognitums/p2pgate-rs/issues"
+  },
+  "homepage": "https://github.com/incognitums/p2pgate-rs#readme",
+  "keywords": [
+    "p2p",
+    "tunnel",
+    "quic",
+    "iroh",
+    "p2pgate",
+    "p2pbeam"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "os": [
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "bin": {
+    "p2pgate-rs": "bin/p2pgate-rs.js"
+  },
+  "files": [
+    "bin/p2pgate-rs.js",
+    "install.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "postinstall": "node install.js",
+    "test": "node test.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

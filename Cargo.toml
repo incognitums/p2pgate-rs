@@ -2,7 +2,13 @@
 name = "p2pgate-rs"
 version = "0.1.0"
 edition = "2021"
-description = "High-performance Rust port of p2pgate (Mux, Flow Control, HKDF/SCRAM Crypto, Ed25519 Keygen, Auth, Web UI/PWA, Share, QR, Zstd/Gzip) wire-compatible with p2pgate v1.16.0"
+description = "High-performance Rust port of p2pgate (Mux, Flow Control, HKDF/SCRAM Crypto, Ed25519 Keygen, Auth, Web UI/PWA, Share, QR, Zstd/Gzip, and Iroh QUIC transport) wire-compatible with p2pgate v1.16.0"
+license = "Apache-2.0"
+repository = "https://github.com/incognitums/p2pgate-rs"
+homepage = "https://github.com/incognitums/p2pgate-rs"
+readme = "README.md"
+keywords = ["p2p", "tunnel", "quic", "iroh", "mux"]
+categories = ["network-programming", "command-line-utilities"]
 
 [lib]
 name = "p2pgate_rs"
