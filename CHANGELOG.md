@@ -2,6 +2,13 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.3] - 2026-12-14
+
+### Changed
+- **Zero-`postinstall` npm Distribution (`optionalDependencies`):** Replaced `npm/install.js` and `postinstall` with OS/CPU-specific optional packages (`p2pgate-rs-linux-x64`, `p2pgate-rs-linux-arm64`, `p2pgate-rs-win32-x64`) so `npm install -g p2pgate-rs` works under `--ignore-scripts` and eliminates install-script supply-chain warnings.
+- **README Badges:** Added npm version, Socket.dev security, GitHub Release, and Apache-2.0 badges to `README.md` and `npm/README.md`.
+- **CI Workflow:** Added `publish-npm` job in `.github/workflows/ci.yml` to stage platform packages and publish with `--provenance` when `NPM_TOKEN` is configured.
+
 ## [0.1.2] - 2026-12-14
 
 ### Performance & Diagnostics

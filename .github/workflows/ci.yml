@@ -100,3 +100,39 @@ jobs:
           files: |
             dist/p2pgate-rs-*
             dist/SHA256SUMS.txt
+
+  publish-npm:
+    name: Publish npm Packages
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify npm wrapper tests
+        run: node npm/test.js
+      - name: Stage platform packages
+        run: node npm/scripts/stage-platform-packages.js --from-dir dist
+      - name: Publish to npm (when NPM_TOKEN secret is set)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "NPM_TOKEN secret is not set; skipping automated npm publish."
+            exit 0
+          fi
+          for pkg in npm/.stage/p2pgate-rs-*; do
+            (cd "${pkg}" && npm publish --provenance --access public)
+          done
+          (cd npm && npm publish --provenance --access public)

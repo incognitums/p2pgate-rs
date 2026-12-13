@@ -1,5 +1,10 @@
 # p2pgate-rs
 
+[![npm version](https://img.shields.io/npm/v/p2pgate-rs.svg)](https://www.npmjs.com/package/p2pgate-rs)
+[![Socket Badge](https://socket.dev/api/badge/npm/package/p2pgate-rs)](https://socket.dev/npm/package/p2pgate-rs)
+[![GitHub Release](https://img.shields.io/github/v/release/incognitums/p2pgate-rs)](https://github.com/incognitums/p2pgate-rs/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 High-performance Rust implementation of [`p2pgate`](https://github.com/incognitums/p2pgate) (`v1.16.0`), providing **Native Rust QUIC (`iroh`)** and **HyperDHT sidecar** transports with wire-compatible frame multiplexing, credit-based flow control, HKDF-SHA256 rolling slot derivation, SCRAM-SHA-256 mutual authentication, Ed25519 key management, SOCKS5/UDP/TCP relaying, local Web Console & Client PWA, temporary `p2pgate://` sharing, QR code generation, and stream compression (`zstd` / `gzip`).
 
 ---
@@ -25,7 +30,7 @@ High-performance Rust implementation of [`p2pgate`](https://github.com/incognitu
 ## Installation
 
 ### Via npm (Linux `x64`/`arm64`, Windows `x64`)
-Downloads the matching prebuilt binary from GitHub Releases and verifies its SHA-256 checksum automatically:
+Installs the matching prebuilt platform package via `optionalDependencies` with **zero `postinstall` scripts** (compatible with `npm install --ignore-scripts`):
 
 ```sh
 npm install -g p2pgate-rs
