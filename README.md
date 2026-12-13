@@ -31,8 +31,55 @@ Downloads the matching prebuilt binary from GitHub Releases and verifies its SHA
 npm install -g p2pgate-rs
 ```
 
-### Prebuilt Binaries (GitHub Releases)
-Download `p2pgate-rs-windows-x86_64.exe`, `p2pgate-rs-linux-x86_64-musl`, or `p2pgate-rs-linux-aarch64-musl` from [GitHub Releases](https://github.com/incognitums/p2pgate-rs/releases) and verify against `SHA256SUMS.txt`.
+### Prebuilt Binaries (GitHub Releases via `curl`)
+
+Download the latest binary directly from [GitHub Releases](https://github.com/incognitums/p2pgate-rs/releases) (`releases/latest/download/...`) without Node.js or Cargo:
+
+#### Linux (`x86_64` — PC / Server / Synology NAS / Docker)
+```sh
+curl -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/p2pgate-rs-linux-x86_64-musl \
+  -o /usr/local/bin/p2pgate-rs && chmod +x /usr/local/bin/p2pgate-rs
+p2pgate-rs verify
+```
+*(Prefix with `sudo` if not running as `root`.)*
+
+#### Linux (`arm64` / `aarch64` — Raspberry Pi / ARM Servers)
+```sh
+curl -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/p2pgate-rs-linux-aarch64-musl \
+  -o /usr/local/bin/p2pgate-rs && chmod +x /usr/local/bin/p2pgate-rs
+p2pgate-rs verify
+```
+
+#### Linux SHA-256 Verification (Optional)
+```sh
+curl -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/SHA256SUMS.txt
+sha256sum /usr/local/bin/p2pgate-rs
+```
+
+#### Windows (`x86_64` — PowerShell with built-in `curl.exe`)
+```powershell
+$binDir = "$env:USERPROFILE\.local\bin"
+New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+curl.exe -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/p2pgate-rs-windows-x86_64.exe `
+  -o "$binDir\p2pgate-rs.exe"
+# Add to User PATH (once, then reopen terminal)
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($userPath -notlike "*$binDir*") {
+  [Environment]::SetEnvironmentVariable("Path", "$userPath;$binDir", "User")
+}
+& "$binDir\p2pgate-rs.exe" verify
+```
+
+Or download into the current folder from **Command Prompt (`cmd`)**:
+```cmd
+curl -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/p2pgate-rs-windows-x86_64.exe -o p2pgate-rs.exe
+```
+
+Optional Windows SHA-256 verification:
+```powershell
+curl.exe -fsSL https://github.com/incognitums/p2pgate-rs/releases/latest/download/SHA256SUMS.txt
+Get-FileHash "$env:USERPROFILE\.local\bin\p2pgate-rs.exe" -Algorithm SHA256
+```
 
 ### Build from Source (Cargo)
 
