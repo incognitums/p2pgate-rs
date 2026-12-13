@@ -37,7 +37,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-pub const VERSION: &str = "1.16.0-rs.0.1.0";
+pub const VERSION: &str = concat!("1.16.0-rs.", env!("CARGO_PKG_VERSION"));
 
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
@@ -274,8 +274,8 @@ Usage:
   p2pgate-rs --version
   p2pgate-rs verify
   p2pgate-rs bench [--mb 256]
-  p2pgate-rs server [--config <path>] [--port <targetPort>] [--bridge-port <port>] [--no-dht]
-  p2pgate-rs client [--config <path>] [--target <name>] [--port <localPort>] [--socks5 <port>] [--bridge-port <port>] [--pin-stdin] [--no-dht]
+  p2pgate-rs server [--config <path>] [--port <targetPort>] [--transport hyperdht|iroh] [--bridge-port <port>] [--no-dht]
+  p2pgate-rs client [--config <path>] [--target <name>] [--port <localPort>] [--socks5 <port>] [--transport hyperdht|iroh] [--remote <endpointId>] [--remote-addr <ip:port>] [--bridge-port <port>] [--pin-stdin] [--no-dht]
   p2pgate-rs setup [--config <path>] [--port <targetPort>]
   p2pgate-rs keygen [--key <path>] [--force] [--passphrase <pass>]
   p2pgate-rs doctor [--config <path>] [--json]
