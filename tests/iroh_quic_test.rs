@@ -197,3 +197,175 @@ async fn test_iroh_quic_16mib_throughput() {
     client_ep.close().await;
     server_task.await.expect("server task join");
 }
+
+#[tokio::test]
+async fn test_iroh_rolling_slot_dual_endpoints_and_hourly_rotation() {
+    use p2pgate_rs::audit_log::AuditLog;
+    use p2pgate_rs::auth_guard::AuthGuard;
+    use p2pgate_rs::crypto::{derive_slot_seed, generate_master_secret};
+    use p2pgate_rs::device_registry::{DeviceRegistry, VerificationMode};
+    use p2pgate_rs::iroh_transport::{
+        current_and_next_slot_endpoint_ids, IrohRollingSlotServer,
+    };
+    use p2pgate_rs::server::{default_single_target_config, GateServerRuntime};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    // Local 127.0.0.1 TCP echo backend
+    let backend = TcpListener::bind("127.0.0.1:0").await.expect("bind backend");
+    let backend_port = backend.local_addr().unwrap().port();
+    let backend_task = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = backend.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                if let Ok(n) = sock.read(&mut buf).await {
+                    if n > 0 {
+                        let _ = sock.write_all(b"SLOT_ECHO:").await;
+                        let _ = sock.write_all(&buf[..n]).await;
+                    }
+                }
+            });
+        }
+    });
+
+    let tmp_dir = std::env::temp_dir().join("p2pgate_rs_iroh_rolling_slot_test");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+
+    let client_kp = GateKeyPair::from_seed([0x9cu8; 32]);
+    let client_pub = client_kp.public_key_hex();
+
+    let mut srv_cfg = default_single_target_config(backend_port);
+    srv_cfg.verification_mode = VerificationMode::KeyOnly;
+    let registry = DeviceRegistry::new(
+        tmp_dir.join("trusted_devices"),
+        VerificationMode::KeyOnly,
+        std::slice::from_ref(&client_pub),
+    );
+
+    let runtime = GateServerRuntime::new(
+        srv_cfg,
+        registry,
+        AuthGuard::new(tmp_dir.join("lockout.json")),
+        AuditLog::new(false, tmp_dir.join("audit.log"), 1024 * 1024),
+    )
+    .expect("create server runtime");
+
+    let master_secret = generate_master_secret();
+    let (expected_cur_id, expected_next_id) =
+        current_and_next_slot_endpoint_ids(&master_secret).expect("derive cur/next ids");
+    assert_ne!(expected_cur_id, expected_next_id);
+
+    let rolling_srv = IrohRollingSlotServer::bind(&master_secret, runtime.clone(), 10_000)
+        .await
+        .expect("bind rolling slot server");
+
+    let initial_slot = rolling_srv.current_slot().await;
+    let cur_ep = rolling_srv.current_endpoint().await;
+    let next_ep = rolling_srv.next_endpoint().await;
+
+    assert_eq!(cur_ep.endpoint_id_hex(), expected_cur_id);
+    assert_eq!(next_ep.endpoint_id_hex(), expected_next_id);
+
+    let cur_addr = cur_ep.addr().await;
+    let next_addr = next_ep.addr().await;
+
+    let client_ep = IrohQuicTransport::bind_client(&client_kp.seed_hex())
+        .await
+        .expect("bind client endpoint");
+    let mut client_cfg = GateClientConfig::new(client_kp.clone());
+    client_cfg.mux = true;
+    client_cfg.auth_timeout_ms = 10_000;
+
+    // 1. Connect using current rolling slot EndpointId (cur_key)
+    let carrier_cur = client_ep
+        .connect_authenticated_mux_carrier(cur_addr, &client_cfg)
+        .await
+        .expect("connect to cur_key endpoint");
+    let mut ch_cur = carrier_cur
+        .open_channel(OpenRequest {
+            target: None,
+            compress: None,
+        })
+        .await
+        .expect("open channel on cur_key");
+    ch_cur.write_all(b"VIA_CUR_SLOT").await.expect("write cur");
+    let resp_cur = tokio::time::timeout(Duration::from_secs(10), ch_cur.recv())
+        .await
+        .expect("recv cur timeout")
+        .expect("recv cur chunk");
+    assert_eq!(String::from_utf8_lossy(&resp_cur), "SLOT_ECHO:VIA_CUR_SLOT");
+
+    // 2. Connect concurrently using next rolling slot EndpointId (next_key)
+    let carrier_next = client_ep
+        .connect_authenticated_mux_carrier(next_addr, &client_cfg)
+        .await
+        .expect("connect to next_key endpoint");
+    let mut ch_next = carrier_next
+        .open_channel(OpenRequest {
+            target: None,
+            compress: None,
+        })
+        .await
+        .expect("open channel on next_key");
+    ch_next
+        .write_all(b"VIA_NEXT_SLOT")
+        .await
+        .expect("write next");
+    let resp_next = tokio::time::timeout(Duration::from_secs(10), ch_next.recv())
+        .await
+        .expect("recv next timeout")
+        .expect("recv next chunk");
+    assert_eq!(
+        String::from_utf8_lossy(&resp_next),
+        "SLOT_ECHO:VIA_NEXT_SLOT"
+    );
+
+    // 3. Simulate crossing an hourly UTC boundary (slot -> slot + 1):
+    //    old next_key is promoted to cur_key, and slot + 2 is bound as the new next_key.
+    let rotated = rolling_srv
+        .rotate_to_slot(initial_slot + 1)
+        .await
+        .expect("rotate slot");
+    assert!(rotated);
+    assert_eq!(rolling_srv.current_slot().await, initial_slot + 1);
+
+    let promoted_cur_ep = rolling_srv.current_endpoint().await;
+    let new_next_ep = rolling_srv.next_endpoint().await;
+    assert_eq!(promoted_cur_ep.endpoint_id_hex(), expected_next_id);
+
+    let slot_plus_2_seed =
+        derive_slot_seed(&master_secret, initial_slot + 2).expect("derive slot+2 seed");
+    let expected_slot2_id = GateKeyPair::from_seed(slot_plus_2_seed).public_key_hex();
+    assert_eq!(new_next_ep.endpoint_id_hex(), expected_slot2_id);
+
+    let new_next_addr = new_next_ep.addr().await;
+    let carrier_slot2 = client_ep
+        .connect_authenticated_mux_carrier(new_next_addr, &client_cfg)
+        .await
+        .expect("connect to rotated slot+2 endpoint");
+    let mut ch_slot2 = carrier_slot2
+        .open_channel(OpenRequest {
+            target: None,
+            compress: None,
+        })
+        .await
+        .expect("open channel on rotated slot+2");
+    ch_slot2
+        .write_all(b"VIA_ROTATED_SLOT_2")
+        .await
+        .expect("write slot2");
+    let resp_slot2 = tokio::time::timeout(Duration::from_secs(10), ch_slot2.recv())
+        .await
+        .expect("recv slot2 timeout")
+        .expect("recv slot2 chunk");
+    assert_eq!(
+        String::from_utf8_lossy(&resp_slot2),
+        "SLOT_ECHO:VIA_ROTATED_SLOT_2"
+    );
+
+    client_ep.close().await;
+    rolling_srv.shutdown().await;
+    backend_task.abort();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

@@ -19,6 +19,7 @@ use p2pgate_rs::doctor::run_doctor;
 use p2pgate_rs::hosts::{default_hosts_path, delete_host, read_hosts_file};
 use p2pgate_rs::iroh_transport::{
     current_and_prev_slot_endpoint_ids, endpoint_addr_with_socket, IrohQuicTransport,
+    IrohRollingSlotServer,
 };
 use p2pgate_rs::keygen::{
     default_client_key_path, expand_home, generate_client_key, load_client_key,
@@ -395,15 +396,15 @@ async fn main() {
                 }
             };
 
-            let iroh_ep = if use_iroh {
-                match IrohQuicTransport::bind_server(&cfg.master_secret).await {
-                    Ok(ep) => {
-                        let ep_arc = Arc::new(ep);
-                        let _ = ep_arc
-                            .clone()
-                            .spawn_runtime_accept_loop(runtime.clone(), runtime.cfg.auth_timeout_ms);
-                        Some(ep_arc)
-                    }
+            let iroh_srv = if use_iroh {
+                match IrohRollingSlotServer::bind(
+                    &cfg.master_secret,
+                    runtime.clone(),
+                    runtime.cfg.auth_timeout_ms,
+                )
+                .await
+                {
+                    Ok(srv) => Some(srv),
                     Err(e) => {
                         eprintln!("IROH QUIC ERROR: {}", e);
                         std::process::exit(1);
@@ -413,10 +414,15 @@ async fn main() {
                 None
             };
 
-            let iroh_id = iroh_ep.as_ref().map(|ep| ep.endpoint_id_hex());
-            let iroh_direct_addr = match &iroh_ep {
-                Some(ep) => ep.bound_socket_addr_str().await,
-                None => None,
+            let (iroh_id, iroh_direct_addr) = match &iroh_srv {
+                Some(srv) => {
+                    let cur_ep = srv.current_endpoint().await;
+                    (
+                        Some(cur_ep.endpoint_id_hex()),
+                        cur_ep.bound_socket_addr_str().await,
+                    )
+                }
+                None => (None, None),
             };
 
             let pin = runtime.current_pin().await;
@@ -434,8 +440,8 @@ async fn main() {
             println!("{}", serde_json::to_string(&info).unwrap());
 
             let _ = tokio::signal::ctrl_c().await;
-            if let Some(ep) = iroh_ep {
-                ep.close().await;
+            if let Some(srv) = iroh_srv {
+                srv.shutdown().await;
             }
             if let Some(sc) = sidecar {
                 sc.shutdown().await;

@@ -1,6 +1,6 @@
 {
   "name": "p2pgate-rs",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "High-performance Rust port of p2pgate with Native QUIC (iroh) and HyperDHT transports",
   "license": "Apache-2.0",
   "author": "incognitums",
@@ -41,9 +41,9 @@
     "LICENSE"
   ],
   "optionalDependencies": {
-    "@incognitums/p2pgate-rs-linux-x64": "0.1.5",
-    "@incognitums/p2pgate-rs-linux-arm64": "0.1.5",
-    "@incognitums/p2pgate-rs-win32-x64": "0.1.5"
+    "@incognitums/p2pgate-rs-linux-x64": "0.1.6",
+    "@incognitums/p2pgate-rs-linux-arm64": "0.1.6",
+    "@incognitums/p2pgate-rs-win32-x64": "0.1.6"
   },
   "scripts": {
     "test": "node test.js"

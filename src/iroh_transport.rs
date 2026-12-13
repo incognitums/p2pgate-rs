@@ -87,6 +87,12 @@ pub fn iroh_secret_key_from_seed(seed: [u8; 32]) -> SecretKey {
     SecretKey::from_bytes(&seed)
 }
 
+/// Derives the `iroh::SecretKey` for a specific rolling `slot` from `master_secret`.
+pub fn slot_secret_key(master_secret: &str, slot: u64) -> Result<SecretKey, String> {
+    let seed = derive_slot_seed(master_secret, slot)?;
+    Ok(iroh_secret_key_from_seed(seed))
+}
+
 /// Derives the current and next rolling-slot `SecretKey` values from `master_secret`.
 pub fn current_and_next_slot_secret_keys(master_secret: &str) -> Result<(SecretKey, SecretKey), String> {
     let now_ms = SystemTime::now()
@@ -100,6 +106,20 @@ pub fn current_and_next_slot_secret_keys(master_secret: &str) -> Result<(SecretK
         iroh_secret_key_from_seed(cur_seed),
         iroh_secret_key_from_seed(next_seed),
     ))
+}
+
+/// Derives the current and next rolling-slot `EndpointId` strings from `master_secret`.
+pub fn current_and_next_slot_endpoint_ids(master_secret: &str) -> Result<(String, String), String> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let slot = get_slot(now_ms);
+    let cur_seed = derive_slot_seed(master_secret, slot)?;
+    let next_seed = derive_slot_seed(master_secret, slot + 1)?;
+    let cur_id = GateKeyPair::from_seed(cur_seed).public_key_hex();
+    let next_id = GateKeyPair::from_seed(next_seed).public_key_hex();
+    Ok((cur_id, next_id))
 }
 
 /// Derives the current and previous rolling-slot `EndpointId` strings for dialing peers.
@@ -436,5 +456,282 @@ impl IrohQuicTransport {
     /// Gracefully closes the underlying `iroh::Endpoint`.
     pub async fn close(&self) {
         self.endpoint.close().await;
+    }
+}
+
+/// Default interval (15s) for checking UTC hourly rolling-slot boundaries.
+pub const DEFAULT_SLOT_ROTATION_CHECK_INTERVAL: std::time::Duration =
+    std::time::Duration::from_secs(15);
+
+struct RollingSlotState {
+    slot: u64,
+    cur_ep: Arc<IrohQuicTransport>,
+    next_ep: Arc<IrohQuicTransport>,
+    cur_accept: tokio::task::JoinHandle<()>,
+    next_accept: tokio::task::JoinHandle<()>,
+}
+
+async fn rotate_rolling_slot_state(
+    state: &Arc<tokio::sync::Mutex<RollingSlotState>>,
+    master_secret: &str,
+    runtime: &Arc<crate::server::GateServerRuntime>,
+    auth_timeout_ms: u64,
+    target_slot: u64,
+) -> Result<bool, String> {
+    let current_slot = { state.lock().await.slot };
+    if target_slot <= current_slot {
+        return Ok(false);
+    }
+
+    if target_slot == current_slot + 1 {
+        let new_next_key = slot_secret_key(master_secret, target_slot + 1)?;
+        let new_next_ep = Arc::new(IrohQuicTransport::bind_server_with_key(new_next_key).await?);
+
+        let (old_cur_ep, old_cur_accept, cur_id, next_id) = {
+            let mut guard = state.lock().await;
+            if target_slot <= guard.slot {
+                drop(guard);
+                new_next_ep.close().await;
+                return Ok(false);
+            }
+            let new_next_accept = new_next_ep
+                .clone()
+                .spawn_runtime_accept_loop(runtime.clone(), auth_timeout_ms);
+
+            let promoted_ep = guard.next_ep.clone();
+            let promoted_accept =
+                std::mem::replace(&mut guard.next_accept, new_next_accept);
+            let old_ep = std::mem::replace(&mut guard.cur_ep, promoted_ep);
+            let old_accept = std::mem::replace(&mut guard.cur_accept, promoted_accept);
+            guard.next_ep = new_next_ep;
+            guard.slot = target_slot;
+
+            let cur_id = guard.cur_ep.endpoint_id_hex();
+            let next_id = guard.next_ep.endpoint_id_hex();
+            (old_ep, old_accept, cur_id, next_id)
+        };
+
+        old_cur_accept.abort();
+        tokio::spawn(async move {
+            old_cur_ep.close().await;
+        });
+
+        eprintln!(
+            "[iroh] rotated rolling slot {} -> {} (cur={}, next={})",
+            current_slot, target_slot, cur_id, next_id
+        );
+        Ok(true)
+    } else {
+        let new_cur_key = slot_secret_key(master_secret, target_slot)?;
+        let new_next_key = slot_secret_key(master_secret, target_slot + 1)?;
+        let new_cur_ep = Arc::new(IrohQuicTransport::bind_server_with_key(new_cur_key).await?);
+        let new_next_ep = match IrohQuicTransport::bind_server_with_key(new_next_key).await {
+            Ok(ep) => Arc::new(ep),
+            Err(e) => {
+                new_cur_ep.close().await;
+                return Err(e);
+            }
+        };
+
+        let (old_cur_ep, old_next_ep, old_cur_accept, old_next_accept, cur_id, next_id) = {
+            let mut guard = state.lock().await;
+            if target_slot <= guard.slot {
+                drop(guard);
+                new_cur_ep.close().await;
+                new_next_ep.close().await;
+                return Ok(false);
+            }
+            let new_cur_accept = new_cur_ep
+                .clone()
+                .spawn_runtime_accept_loop(runtime.clone(), auth_timeout_ms);
+            let new_next_accept = new_next_ep
+                .clone()
+                .spawn_runtime_accept_loop(runtime.clone(), auth_timeout_ms);
+
+            let old_cur_ep = std::mem::replace(&mut guard.cur_ep, new_cur_ep);
+            let old_next_ep = std::mem::replace(&mut guard.next_ep, new_next_ep);
+            let old_cur_accept = std::mem::replace(&mut guard.cur_accept, new_cur_accept);
+            let old_next_accept = std::mem::replace(&mut guard.next_accept, new_next_accept);
+            guard.slot = target_slot;
+
+            let cur_id = guard.cur_ep.endpoint_id_hex();
+            let next_id = guard.next_ep.endpoint_id_hex();
+            (
+                old_cur_ep,
+                old_next_ep,
+                old_cur_accept,
+                old_next_accept,
+                cur_id,
+                next_id,
+            )
+        };
+
+        old_cur_accept.abort();
+        old_next_accept.abort();
+        tokio::spawn(async move {
+            old_cur_ep.close().await;
+            old_next_ep.close().await;
+        });
+
+        eprintln!(
+            "[iroh] rotated rolling slot {} -> {} (cur={}, next={})",
+            current_slot, target_slot, cur_id, next_id
+        );
+        Ok(true)
+    }
+}
+
+/// Manages dual concurrent `iroh` QUIC server endpoints (`cur_key` for `slot` and `next_key` for
+/// `slot + 1`) routed into a shared `GateServerRuntime`, automatically rotating on `HH:00 UTC`
+/// boundaries so long-lived shares remain reachable across hour transitions.
+pub struct IrohRollingSlotServer {
+    master_secret: String,
+    runtime: Arc<crate::server::GateServerRuntime>,
+    auth_timeout_ms: u64,
+    state: Arc<tokio::sync::Mutex<RollingSlotState>>,
+    rotation_handle: tokio::task::JoinHandle<()>,
+}
+
+impl IrohRollingSlotServer {
+    /// Binds both current (`slot`) and next (`slot + 1`) rolling-slot endpoints and starts the
+    /// background hourly rotation monitor (checking every 15s).
+    pub async fn bind(
+        master_secret: &str,
+        runtime: Arc<crate::server::GateServerRuntime>,
+        auth_timeout_ms: u64,
+    ) -> Result<Self, String> {
+        Self::bind_with_check_interval(
+            master_secret,
+            runtime,
+            auth_timeout_ms,
+            DEFAULT_SLOT_ROTATION_CHECK_INTERVAL,
+        )
+        .await
+    }
+
+    /// Binds both current and next rolling-slot endpoints with a custom rotation check interval.
+    pub async fn bind_with_check_interval(
+        master_secret: &str,
+        runtime: Arc<crate::server::GateServerRuntime>,
+        auth_timeout_ms: u64,
+        check_interval: std::time::Duration,
+    ) -> Result<Self, String> {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let slot = get_slot(now_ms);
+        let cur_key = slot_secret_key(master_secret, slot)?;
+        let next_key = slot_secret_key(master_secret, slot + 1)?;
+
+        let cur_ep = Arc::new(IrohQuicTransport::bind_server_with_key(cur_key).await?);
+        let next_ep = match IrohQuicTransport::bind_server_with_key(next_key).await {
+            Ok(ep) => Arc::new(ep),
+            Err(e) => {
+                cur_ep.close().await;
+                return Err(e);
+            }
+        };
+
+        let cur_accept = cur_ep
+            .clone()
+            .spawn_runtime_accept_loop(runtime.clone(), auth_timeout_ms);
+        let next_accept = next_ep
+            .clone()
+            .spawn_runtime_accept_loop(runtime.clone(), auth_timeout_ms);
+
+        let state = Arc::new(tokio::sync::Mutex::new(RollingSlotState {
+            slot,
+            cur_ep,
+            next_ep,
+            cur_accept,
+            next_accept,
+        }));
+
+        let state_bg = state.clone();
+        let master_bg = master_secret.to_string();
+        let runtime_bg = runtime.clone();
+        let interval = if check_interval.is_zero() {
+            DEFAULT_SLOT_ROTATION_CHECK_INTERVAL
+        } else {
+            check_interval
+        };
+
+        let rotation_handle = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                let target_slot = get_slot(now_ms);
+                if let Err(e) = rotate_rolling_slot_state(
+                    &state_bg,
+                    &master_bg,
+                    &runtime_bg,
+                    auth_timeout_ms,
+                    target_slot,
+                )
+                .await
+                {
+                    eprintln!(
+                        "[iroh] rolling slot rotation error (target_slot={}): {}",
+                        target_slot, e
+                    );
+                }
+            }
+        });
+
+        Ok(Self {
+            master_secret: master_secret.to_string(),
+            runtime,
+            auth_timeout_ms,
+            state,
+            rotation_handle,
+        })
+    }
+
+    /// Returns the active primary rolling slot index.
+    pub async fn current_slot(&self) -> u64 {
+        self.state.lock().await.slot
+    }
+
+    /// Returns a handle to the current slot's `IrohQuicTransport` endpoint.
+    pub async fn current_endpoint(&self) -> Arc<IrohQuicTransport> {
+        self.state.lock().await.cur_ep.clone()
+    }
+
+    /// Returns a handle to the next slot's (`slot + 1`) `IrohQuicTransport` endpoint.
+    pub async fn next_endpoint(&self) -> Arc<IrohQuicTransport> {
+        self.state.lock().await.next_ep.clone()
+    }
+
+    /// Advances the rolling-slot endpoints to `target_slot` if `target_slot > current_slot`.
+    /// Returns `Ok(true)` if rotation occurred, or `Ok(false)` if already at or past `target_slot`.
+    pub async fn rotate_to_slot(&self, target_slot: u64) -> Result<bool, String> {
+        rotate_rolling_slot_state(
+            &self.state,
+            &self.master_secret,
+            &self.runtime,
+            self.auth_timeout_ms,
+            target_slot,
+        )
+        .await
+    }
+
+    /// Stops the rotation background task and gracefully closes both active endpoints.
+    pub async fn shutdown(self) {
+        self.rotation_handle.abort();
+        let (cur_ep, next_ep) = {
+            let guard = self.state.lock().await;
+            guard.cur_accept.abort();
+            guard.next_accept.abort();
+            (guard.cur_ep.clone(), guard.next_ep.clone())
+        };
+        cur_ep.close().await;
+        next_ep.close().await;
     }
 }

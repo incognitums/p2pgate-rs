@@ -2,6 +2,14 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.6] - 2026-12-14
+
+### Added
+- **Hourly Rolling-Slot Rotation on `iroh` (`src/iroh_transport.rs`, `src/main.rs`):** Added `IrohRollingSlotServer` to accept QUIC connections concurrently on both `cur_key` (`slot`) and `next_key` (`slot + 1`) into `GateServerRuntime`, with automatic `15s` background promotion on `HH:00 UTC` boundaries so long-lived shares stay reachable across hours.
+
+### Changed
+- **Size-Optimized `linux-aarch64-musl` CI Binary (`.github/workflows/ci.yml`):** Built `aarch64-unknown-linux-musl` release binaries with `--profile release-android` (`opt-level = "z"`, `panic = "abort"`) for smaller Android `.so` bundling while keeping `x86_64` targets on `--release`.
+
 ## [0.1.5] - 2026-12-14
 
 ### Fixed

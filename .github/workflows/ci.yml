@@ -37,14 +37,20 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            profile_flag: --release
+            profile_dir: release
             bin: p2pgate-rs.exe
             asset: p2pgate-rs-windows-x86_64.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
+            profile_flag: --release
+            profile_dir: release
             bin: p2pgate-rs
             asset: p2pgate-rs-linux-x86_64-musl
           - os: ubuntu-latest
             target: aarch64-unknown-linux-musl
+            profile_flag: --profile release-android
+            profile_dir: release-android
             bin: p2pgate-rs
             asset: p2pgate-rs-linux-aarch64-musl
     steps:
@@ -61,15 +67,15 @@ jobs:
         uses: taiki-e/install-action@cargo-zigbuild
       - name: Build release binary (Linux musl via zigbuild)
         if: runner.os == 'Linux'
-        run: cargo zigbuild --release --target ${{ matrix.target }}
+        run: cargo zigbuild ${{ matrix.profile_flag }} --target ${{ matrix.target }}
       - name: Build release binary (Windows)
         if: runner.os != 'Linux'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build ${{ matrix.profile_flag }} --target ${{ matrix.target }}
       - name: Stage artifact
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+          cp "target/${{ matrix.target }}/${{ matrix.profile_dir }}/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
