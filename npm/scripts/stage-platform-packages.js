@@ -8,21 +8,24 @@ const path = require('node:path');
 
 const TARGETS = [
   {
-    pkgName: 'p2pgate-rs-linux-x64',
+    pkgName: '@incognitums/p2pgate-rs-linux-x64',
+    dirName: 'p2pgate-rs-linux-x64',
     os: ['linux'],
     cpu: ['x64'],
     asset: 'p2pgate-rs-linux-x86_64-musl',
     binName: 'p2pgate-rs'
   },
   {
-    pkgName: 'p2pgate-rs-linux-arm64',
+    pkgName: '@incognitums/p2pgate-rs-linux-arm64',
+    dirName: 'p2pgate-rs-linux-arm64',
     os: ['linux'],
     cpu: ['arm64'],
     asset: 'p2pgate-rs-linux-aarch64-musl',
     binName: 'p2pgate-rs'
   },
   {
-    pkgName: 'p2pgate-rs-win32-x64',
+    pkgName: '@incognitums/p2pgate-rs-win32-x64',
+    dirName: 'p2pgate-rs-win32-x64',
     os: ['win32'],
     cpu: ['x64'],
     asset: 'p2pgate-rs-windows-x86_64.exe',
@@ -124,7 +127,7 @@ async function stagePlatformPackages(options = {}) {
       }
     }
 
-    const pkgDir = path.join(outDir, t.pkgName);
+    const pkgDir = path.join(outDir, t.dirName);
     const binDir = path.join(pkgDir, 'bin');
     fs.mkdirSync(binDir, { recursive: true });
 

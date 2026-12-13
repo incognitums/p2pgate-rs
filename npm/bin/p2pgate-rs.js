@@ -5,9 +5,9 @@ const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
 const PLATFORM_MAP = {
-  'linux:x64': { pkg: 'p2pgate-rs-linux-x64', bin: 'bin/p2pgate-rs' },
-  'linux:arm64': { pkg: 'p2pgate-rs-linux-arm64', bin: 'bin/p2pgate-rs' },
-  'win32:x64': { pkg: 'p2pgate-rs-win32-x64', bin: 'bin/p2pgate-rs.exe' }
+  'linux:x64': { pkg: '@incognitums/p2pgate-rs-linux-x64', bin: 'bin/p2pgate-rs' },
+  'linux:arm64': { pkg: '@incognitums/p2pgate-rs-linux-arm64', bin: 'bin/p2pgate-rs' },
+  'win32:x64': { pkg: '@incognitums/p2pgate-rs-win32-x64', bin: 'bin/p2pgate-rs.exe' }
 };
 
 function resolveBinarySpec(platform = process.platform, arch = process.arch) {

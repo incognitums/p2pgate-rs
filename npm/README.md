@@ -16,7 +16,7 @@ Supported platforms:
 - Linux `arm64` (`p2pgate-rs-linux-aarch64-musl`)
 - Windows `x64` (`p2pgate-rs-windows-x86_64.exe`)
 
-Prebuilt platform packages are resolved via `optionalDependencies` (`p2pgate-rs-linux-x64`, `p2pgate-rs-linux-arm64`, `p2pgate-rs-win32-x64`) with **zero `postinstall` scripts** — works even with `npm install --ignore-scripts`.
+Prebuilt platform packages are resolved via `optionalDependencies` (`@incognitums/p2pgate-rs-linux-x64`, `@incognitums/p2pgate-rs-linux-arm64`, `@incognitums/p2pgate-rs-win32-x64`) with **zero `postinstall` scripts** — works even with `npm install --ignore-scripts`.
 
 ## Usage
 

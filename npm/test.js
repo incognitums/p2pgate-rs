@@ -23,15 +23,15 @@ async function main() {
 
   // 2. Binary spec mapping
   assert.deepEqual(resolveBinarySpec('linux', 'x64'), {
-    pkg: 'p2pgate-rs-linux-x64',
+    pkg: '@incognitums/p2pgate-rs-linux-x64',
     bin: 'bin/p2pgate-rs'
   });
   assert.deepEqual(resolveBinarySpec('linux', 'arm64'), {
-    pkg: 'p2pgate-rs-linux-arm64',
+    pkg: '@incognitums/p2pgate-rs-linux-arm64',
     bin: 'bin/p2pgate-rs'
   });
   assert.deepEqual(resolveBinarySpec('win32', 'x64'), {
-    pkg: 'p2pgate-rs-win32-x64',
+    pkg: '@incognitums/p2pgate-rs-win32-x64',
     bin: 'bin/p2pgate-rs.exe'
   });
   assert.throws(() => resolveBinarySpec('darwin', 'arm64'), /Unsupported platform/);

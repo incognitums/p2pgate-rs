@@ -2,6 +2,12 @@
 
 All notable changes to `p2pgate-rs` are documented in this file.
 
+## [0.1.4] - 2026-12-14
+
+### Changed
+- **Scoped Optional Platform Packages:** Moved the 3 platform `optionalDependencies` under `@incognitums/*` (`@incognitums/p2pgate-rs-linux-x64`, `@incognitums/p2pgate-rs-linux-arm64`, `@incognitums/p2pgate-rs-win32-x64`) while keeping the main CLI package as `p2pgate-rs`.
+- **Idempotent CI npm Publishing:** Updated `.github/workflows/ci.yml` to skip already-published package versions before running `npm publish --provenance --access public`.
+
 ## [0.1.3] - 2026-12-14
 
 ### Changed
