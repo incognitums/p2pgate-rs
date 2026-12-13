@@ -1,29 +1,30 @@
 # p2pgate-rs — Central Agent Handoff & Progress Log
 
-> **อัปเดตล่าสุด:** 2026-12-13 (Branch: `feat/iroh-quic-transport`)
+> **อัปเดตล่าสุด:** 2026-12-13 (Branch: `main` — merged `feat/iroh-quic-transport`)
 > **ตำแหน่งโปรเจกต์:** `D:\tunnel\p2pgate-rs`
 > **โปรเจกต์อ้างอิง (Source of Truth):** `D:\tunnel\p2pgate` (`v1.16.0`)
-> **โปรเจกต์ที่เรียกใช้งานปลายทาง:** `D:\tunnel\p2pbeam` (ผ่าน `P2PGATE_BIN`)
+> **โปรเจกต์ที่เรียกใช้งานปลายทาง:** `D:\tunnel\p2pbeam` (ผ่าน `P2PGATE_BIN` / `--transport iroh`)
 
 ---
 
 ## 0. คำสั่งเริ่มต้นสำหรับ Agent ตัวถัดไป (Copy-Paste Prompt)
 
 ```text
-ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (Branch: feat/iroh-quic-transport, ผ่าน 26/26 integration tests + HyperDHT Sidecar + Native Rust QUIC iroh CLI round-trip แล้ว)
+ทำงานต่อในโปรเจกต์ Rust: D:\tunnel\p2pgate-rs (Branch: main, ผ่าน 26/26 integration tests + HyperDHT Sidecar + Native Rust QUIC iroh CLI & p2pbeam WebDAV E2E แล้ว)
 1. อ่าน D:\tunnel\p2pgate-rs\HANDOFF.md และ D:\tunnel\p2pgate-rs\PLAN_AND_SPEC.md ก่อน
-2. รัน cargo test --release เพื่อตรวจความพร้อมทั้งหมด
-3. งานถัดไป: Merge feat/iroh-quic-transport เข้า main และ/หรือเพิ่มการรองรับ --transport iroh ใน p2pbeam
+2. รัน cargo test --release --test iroh_quic_test เพื่อตรวจความพร้อม
+3. งานถัดไป: เพิ่มการรองรับ --transport iroh ใน client-console.js / UI ของ p2pbeam หรือทดสอบข้ามเครือข่ายจริงผ่าน iroh relay/P2P
 ```
 
 ---
 
 ## 1. สถานะปัจจุบัน (Current Status)
 
-- **เฟสปัจจุบัน:** **ครบ Phase 0–6 + Phase 7 Native Rust QUIC (`iroh`)** บน Branch `feat/iroh-quic-transport` (แตกจาก `main` commit `2562f7f`)
+- **เฟสปัจจุบัน:** **ครบ Phase 0–6 + Phase 7 Native Rust QUIC (`iroh`)** และ merge เข้า `main` เรียบร้อยแล้ว (`16c51bf`)
 - **คอมไพล์และทดสอบล่าสุด:**
-  - Integration tests ผ่านครบ **26/26 tests** (`phase1..6`: 25/25 + `iroh_quic_test`: 1/1)
+  - Integration tests ผ่านครบ **26/26 tests** (`phase1..6`: 25/25 + `iroh_quic_test`: 1/1 ใน `--release` mode)
   - ทดสอบ CLI `server --transport iroh` และ `client --transport iroh --remote <id> --remote-addr <ip:port> --pin-stdin` บน Windows ผ่าน round-trip (`CLI_IROH_ECHO:HELLO_CLI_IROH_QUIC_2026`)
+  - อัปเดต `D:\tunnel\p2pbeam` ให้รองรับ `--transport iroh` ครบทุกคำสั่ง (`test-cli.js` 23/23 passed) และทดสอบ `startQuickShare` + `p2pbeam pair` ดึงไฟล์ `/dav/hello-iroh.txt` ผ่าน QUIC ได้ `HTTP 200` สำเร็จ
   - ทดสอบ P2P ข้ามเครื่อง **Google Colab Linux x86_64 ↔ Windows** ผ่าน HyperDHT สำเร็จ และทดสอบดึงไฟล์ `/dav/hello-rust.txt` ผ่าน `p2pbeam` + `P2PGATE_BIN` ได้ `HTTP 200` สำเร็จ
 - **การทดสอบล่าสุด:**
   - `p2pgate-rs.exe --version` → `p2pgate 1.16.0-rs.0.1.0`
@@ -140,3 +141,8 @@
 - เพิ่ม `start_client_tunnel_with_carrier` ใน `src/client.rs` และเชื่อม `--transport iroh` / `P2PGATE_TRANSPORT=iroh` ในคำสั่ง CLI `server` และ `client` ของ `src/main.rs` (ลบ unused import ออกเรียบร้อย)
 - เพิ่มการรองรับ direct socket address (`endpoint_addr_with_socket`, `bound_socket_addr_str` ใน `src/iroh_transport.rs` และฟิลด์ `irohDirectAddr` + แฟล็ก `--remote-addr` / `--addr` ใน `src/main.rs`)
 - เพิ่ม integration test `tests/iroh_quic_test.rs` (**1/1 passed**), `cargo test --test phase6_full_e2e_test` (**5/5 passed**), และทดสอบรันโปรเซส CLI `server --transport iroh` + `client --transport iroh --remote <id> --remote-addr <ip:port> --pin-stdin` จนได้ round-trip `CLI_IROH_ECHO:HELLO_CLI_IROH_QUIC_2026` สำเร็จ
+
+### 2026-12-13 — Session 7 (Merge `feat/iroh-quic-transport` to `main` & `p2pbeam` `--transport iroh` Integration)
+- รัน `cargo test --release --test iroh_quic_test` (**1/1 passed**) และ `cargo test --release --test phase6_full_e2e_test` (**5/5 passed**) แล้ว merge `feat/iroh-quic-transport` เข้า `main` แบบ fast-forward (`16c51bf`)
+- อัปเดต `D:\tunnel\p2pbeam` (`lib/p2pgate-bridge.js`, `lib/pairing.js`, `lib/share.js`, `console-server.js`, `cli.js`, `test-cli.js`) ให้รองรับ `--transport iroh`, `--remote`, `--remote-addr` และ `httpHealth` ที่รองรับ `/` และ `/dav/`
+- ยืนยัน `node test-cli.js` (**23/23 checks passed**) และทดสอบ end-to-end `startQuickShare` + `p2pbeam pair` ดาวน์โหลด `/dav/hello-iroh.txt` ผ่าน `p2pgate-rs.exe` (`--transport iroh`) ได้ `HTTP 200` สำเร็จ
